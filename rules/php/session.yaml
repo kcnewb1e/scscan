@@ -1,0 +1,105 @@
+rules:
+  - id: php-sess-001
+    name: Session Fixation — Missing session_regenerate_id() on Login
+    severity: HIGH
+    confidence: MEDIUM
+    category: session
+    language: php
+    description: >
+      A login or authentication event is detected but session_regenerate_id()
+      is not called. Without regenerating the session ID after successful login,
+      an attacker who knows the pre-login session ID can hijack the authenticated
+      session (Session Fixation attack).
+      [OWASP Top 10 A07:2021 – Identification and Authentication Failures | WSTG-SESS-03]
+    remediation: >
+      Call session_regenerate_id(true) immediately after successful authentication
+      to assign a new session ID and invalidate the old one.
+    strings:
+      s1:
+        pattern: |-
+          (logged_in|is_authenticated|auth_success|login_success)\s*=\s*(true|1|True)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          session_regenerate_id\s*\(
+        flags: []
+      s3:
+        pattern: |-
+          \$_SESSION\s*\[\s*['"](?:user|user_id|uid|logged_in|authenticated)['"]\s*\]
+        flags: [IGNORECASE]
+    condition: "s3 and not s2"
+
+  - id: php-sess-002
+    name: Session Cookie Without HttpOnly or Secure Flag
+    severity: HIGH
+    confidence: HIGH
+    category: session
+    language: php
+    description: >
+      PHP session configuration disables HttpOnly or Secure flags for the session
+      cookie. Without HttpOnly, JavaScript can read the session cookie (XSS exfiltration).
+      Without Secure, the cookie is transmitted over unencrypted HTTP connections.
+      [OWASP Top 10 A07:2021 | WSTG-SESS-02]
+    remediation: >
+      Set in php.ini or at runtime:
+        session.cookie_httponly = 1
+        session.cookie_secure = 1
+        session.cookie_samesite = Strict
+      Or use session_set_cookie_params() with these values before session_start().
+    strings:
+      s1:
+        pattern: |-
+          ini_set\s*\(\s*['"]session\.cookie_httponly['"]\s*,\s*['"]?0['"]?
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          ini_set\s*\(\s*['"]session\.cookie_secure['"]\s*,\s*['"]?0['"]?
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: php-sess-003
+    name: Session Without Strict Mode
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: session
+    language: php
+    description: >
+      PHP session strict mode is disabled. Without strict mode, PHP will accept
+      uninitialized session IDs from the client, enabling session fixation attacks
+      where an attacker supplies a known session ID before authentication.
+      [OWASP Top 10 A07:2021 | WSTG-SESS-03]
+    remediation: >
+      Set session.use_strict_mode = 1 in php.ini or via ini_set() before session_start().
+      This causes PHP to reject and regenerate any session ID not previously created by the server.
+    strings:
+      s1:
+        pattern: |-
+          ini_set\s*\(\s*['"]session\.use_strict_mode['"]\s*,\s*['"]?0['"]?
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-sess-004
+    name: Weak Session ID via Custom Generation
+    severity: HIGH
+    confidence: MEDIUM
+    category: session
+    language: php
+    description: >
+      A session identifier is generated using rand(), mt_rand(), or md5(time()),
+      all of which produce predictable values. An attacker can enumerate or predict
+      session IDs and hijack active sessions.
+      [OWASP Top 10 A07:2021 | WSTG-SESS-06]
+    remediation: >
+      Use PHP's built-in session_start() — it generates cryptographically secure
+      session IDs by default. For custom tokens use random_bytes(32) or
+      bin2hex(random_bytes(32)).
+    strings:
+      s1:
+        pattern: |-
+          (md5|sha1)\s*\(\s*(time|rand|mt_rand)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$(?:session_id|sess_id|sid|token)\s*=\s*(rand|mt_rand)\s*\(
+        flags: [IGNORECASE]
+    condition: "s1 or s2"

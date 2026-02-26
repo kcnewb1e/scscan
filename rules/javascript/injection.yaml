@@ -1,0 +1,147 @@
+rules:
+  - id: js-xss-001
+    name: DOM XSS via innerHTML / outerHTML Assignment
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: javascript
+    description: >
+      User-controlled data is written to innerHTML or outerHTML. The browser
+      parses this as HTML, executing any script tags or event handlers
+      embedded by an attacker.
+    remediation: >
+      Use textContent or innerText for text-only output.
+      If HTML is needed, sanitize with DOMPurify.sanitize() before assignment.
+    strings:
+      s1:
+        pattern: |-
+          \.(innerHTML|outerHTML)\s*=
+        flags: []
+      s2:
+        pattern: |-
+          (location\.(search|hash|href)|URLSearchParams|document\.cookie|window\.name|document\.referrer)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: js-xss-002
+    name: DOM XSS via document.write
+    severity: HIGH
+    confidence: MEDIUM
+    category: xss
+    language: javascript
+    description: >
+      document.write() is called with user-controlled input. This writes
+      directly to the document and can introduce arbitrary HTML/script content.
+    remediation: >
+      Avoid document.write() entirely. Use DOM manipulation methods
+      (createElement, appendChild) and sanitize content before insertion.
+    strings:
+      s1:
+        pattern: |-
+          document\.write\s*\(
+        flags: []
+    condition: "s1"
+
+  - id: js-eval-001
+    name: Dangerous Use of eval() or Function() Constructor
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: javascript
+    description: >
+      eval(), new Function(), setTimeout(string), or setInterval(string)
+      executes arbitrary JavaScript. If user input reaches any of these,
+      it results in client-side code injection.
+    remediation: >
+      Remove eval() usage entirely. Use JSON.parse() for JSON data.
+      Pass callbacks as actual functions rather than strings to setTimeout/setInterval.
+    strings:
+      s1:
+        pattern: |-
+          \beval\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          new\s+Function\s*\(
+        flags: []
+      s3:
+        pattern: |-
+          (setTimeout|setInterval)\s*\(\s*["']
+        flags: []
+    condition: "s1 or s2 or s3"
+
+  - id: js-sqli-node-001
+    name: SQL Injection in Node.js Query
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: javascript
+    description: >
+      A SQL query is constructed using template literals or string concatenation
+      with request parameters in a Node.js application. This enables SQL injection.
+    remediation: >
+      Use parameterized queries: connection.query("SELECT ... WHERE id = ?", [id]).
+      For ORMs, use the built-in parameterization features.
+    strings:
+      s1:
+        pattern: |-
+          (connection|pool|db|client)\.(query|execute)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (`[^`]*(SELECT|INSERT|UPDATE|DELETE)[^`]*\$\{|["'].*(SELECT|INSERT|UPDATE|DELETE).*["']\s*\+)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (req\.(body|query|params)|request\.(body|query|params))
+        flags: []
+    condition: "s1 and s2"
+
+  - id: js-cmdi-001
+    name: Command Injection in Node.js
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: javascript
+    description: >
+      child_process exec() or execSync() is called with a command string
+      that includes user input. Shell metacharacters can be injected to
+      execute arbitrary commands on the server.
+    remediation: >
+      Use execFile() or spawn() with arguments as an array (no shell).
+      Validate input against strict whitelist patterns before any shell usage.
+    strings:
+      s1:
+        pattern: |-
+          (exec|execSync)\s*\(`|\.exec\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (req\.(body|query|params)|process\.argv)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: js-ssrf-001
+    name: SSRF in Node.js fetch / axios / got
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: javascript
+    description: >
+      A URL derived from user request parameters is used in a server-side
+      HTTP fetch call. An attacker can target internal services or the
+      cloud metadata endpoint (169.254.169.254).
+    remediation: >
+      Validate the URL host against an allowlist before fetching.
+      Block private/loopback IP ranges. Use a URL parsing library to
+      extract and validate the hostname before making any requests.
+    strings:
+      s1:
+        pattern: |-
+          (fetch|axios\.(get|post|request)|got\.(get|post))\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (req\.(body|query|params)\.|`[^`]*\$\{req\.)
+        flags: []
+    condition: "s1 and s2"

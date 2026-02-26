@@ -1,0 +1,114 @@
+rules:
+  - id: py-ac-001
+    name: IDOR — Unvalidated Object ID from Request in ORM Query
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: python
+    description: >
+      A database object is fetched using an ID from the request (args/form/params)
+      without verifying the requesting user owns that object. Any authenticated user
+      can enumerate IDs to access other users' records.
+      [OWASP Top 10 A01:2021 – Broken Access Control | OWASP API1:2023 – BOLA | WSTG-ATHZ-04]
+    remediation: >
+      Filter by both the ID and the authenticated user:
+        obj = Model.query.filter_by(id=obj_id, user_id=current_user.id).first_or_404()
+      Never trust the ID from the request alone.
+    strings:
+      s1:
+        pattern: |-
+          request\.(args|form|values|json)\.(get\(|view_args)
+        flags: []
+      s2:
+        pattern: |-
+          (\.get\s*\(|\.filter_by\s*\(|\.objects\.get\s*\(|\.find_one\s*\()
+        flags: []
+      s3:
+        pattern: |-
+          (user_id\s*=\s*current_user|owner\s*=\s*g\.user|request\.user)
+        flags: []
+    condition: "s1 and s2 and not s3"
+
+  - id: py-ac-002
+    name: Missing @login_required or Permission Check on Sensitive View
+    severity: HIGH
+    confidence: LOW
+    category: access_control
+    language: python
+    description: >
+      A route handler performing administrative or sensitive operations does not
+      use @login_required, @permission_required, or an equivalent authentication
+      decorator. The endpoint may be reachable by unauthenticated users.
+      [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Apply @login_required (Flask-Login), @permission_required (Django),
+      or a custom auth decorator to all sensitive routes.
+      Implement a default-deny policy and grant access explicitly.
+    strings:
+      s1:
+        pattern: |-
+          @app\.route\s*\(|@router\.(get|post|put|delete|patch)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (delete|remove|update|create|admin|export|import|reset|bulk)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (@login_required|@permission_required|@require_http_methods|current_user\.is_authenticated|request\.user\.is_authenticated)
+        flags: []
+    condition: "s1 and s2 and not s3"
+
+  - id: py-ac-003
+    name: Open Redirect via Flask / Django redirect() with User Input
+    severity: MEDIUM
+    confidence: HIGH
+    category: access_control
+    language: python
+    description: >
+      A redirect() or HttpResponseRedirect() call uses a URL from request parameters
+      without validating the target domain. Attackers exploit this to redirect victims
+      to phishing or malware sites after legitimate authentication flows.
+      [OWASP Top 10 A01:2021 | WSTG-CLNT-04]
+    remediation: >
+      Validate the redirect target with urlparse() and check the netloc is empty
+      (relative URL) or matches an allowlist of trusted domains.
+      Reject any URL containing a scheme (http://, https://).
+    strings:
+      s1:
+        pattern: |-
+          (redirect|HttpResponseRedirect|make_response.*Location)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          request\.(args|form|values|GET|POST)\.get\s*\(\s*['"](?:next|url|redirect|return_url|goto|target|dest)['"]
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: py-ac-004
+    name: Mass Assignment via **request.form or **request.json
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: python
+    description: >
+      All request form or JSON fields are unpacked directly into a model constructor
+      or update call (**request.form, **request.json, **kwargs from user input).
+      An attacker can inject extra fields like role, is_admin, or verified to
+      escalate privileges.
+      [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-01]
+    remediation: >
+      Explicitly allowlist fields before passing to the model:
+        allowed = {'name', 'email'}
+        data = {k: v for k, v in request.json.items() if k in allowed}
+      Never unpack the full request body into a model.
+    strings:
+      s1:
+        pattern: |-
+          \*\*request\.(form|json|data|values|args)
+        flags: []
+      s2:
+        pattern: |-
+          \*\*(?:data|payload|body|kwargs)\b
+        flags: []
+    condition: "s1"

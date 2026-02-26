@@ -1,0 +1,69 @@
+rules:
+  - id: gen-auth-001
+    name: JWT Accepted with Algorithm None
+    severity: CRITICAL
+    confidence: HIGH
+    category: authentication
+    language: generic
+    description: >
+      The JWT decode/verify call does not explicitly set a list of allowed
+      algorithms and may accept the "none" algorithm. Attackers can forge
+      tokens by stripping the signature and setting alg=none.
+    remediation: >
+      Always specify the expected algorithm explicitly:
+      jwt.decode(token, key, algorithms=["HS256"]).
+      Never trust the algorithm specified in the token header.
+    strings:
+      s1:
+        pattern: |-
+          (jwt\.decode|verify_jwt|decode_jwt)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          algorithms\s*=
+        flags: []
+    condition: "s1 and not s2"
+
+  - id: gen-auth-002
+    name: Debug Mode Enabled in Production Config
+    severity: HIGH
+    confidence: MEDIUM
+    category: authentication
+    language: generic
+    description: >
+      Debug mode is explicitly enabled. In frameworks like Django (DEBUG=True),
+      Flask (debug=True), or Spring (debug=true), debug mode exposes stack traces,
+      internal variables, and can enable interactive debuggers accessible to attackers.
+    remediation: >
+      Set debug to False/false/0 in production.
+      Use environment variables to control debug settings (DEBUG=0).
+    strings:
+      s1:
+        pattern: |-
+          (DEBUG\s*=\s*True|debug\s*=\s*true|app\.debug\s*=\s*True|debug:\s*true)
+        flags: []
+    condition: "s1"
+
+  - id: gen-auth-003
+    name: Session Cookie Missing Secure or HttpOnly Flag
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: authentication
+    language: generic
+    description: >
+      A session or authentication cookie is set without Secure and/or HttpOnly
+      flags. Without Secure, the cookie is transmitted over HTTP. Without
+      HttpOnly, it is accessible to JavaScript (XSS exfiltration).
+    remediation: >
+      Always set Set-Cookie: ...; Secure; HttpOnly; SameSite=Strict.
+      Configure these as defaults in the framework session settings.
+    strings:
+      s1:
+        pattern: |-
+          (set_cookie\s*\(|Set-Cookie\s*:|response\.cookie\s*\()
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (HttpOnly|httponly|http_only)
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"

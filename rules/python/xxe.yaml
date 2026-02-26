@@ -1,0 +1,60 @@
+rules:
+  - id: py-xxe-001
+    name: XXE via xml.etree.ElementTree / xml.dom.minidom
+    severity: HIGH
+    confidence: MEDIUM
+    category: xxe
+    language: python
+    description: >
+      Python's built-in xml.etree.ElementTree, xml.dom.minidom, xml.sax, or
+      xml.parsers.expat are used to parse user-controlled XML. These parsers
+      support external entity expansion in older Python versions and may be
+      vulnerable to XXE or billion-laughs DoS.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Use defusedxml as a drop-in replacement for all stdlib XML parsers:
+        import defusedxml.ElementTree as ET
+        ET.fromstring(xml_data)
+      defusedxml disables all dangerous XML features by default.
+    strings:
+      s1:
+        pattern: |-
+          (xml\.etree|xml\.dom\.minidom|xml\.sax|xml\.parsers\.expat|ElementTree\.(parse|fromstring))
+        flags: []
+      s2:
+        pattern: |-
+          (request\.|socket\.|recv\(|read\(|open\()
+        flags: []
+      s3:
+        pattern: |-
+          import defusedxml
+        flags: []
+    condition: "s1 and not s3"
+
+  - id: py-xxe-002
+    name: XXE via lxml with resolve_entities Enabled
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: python
+    description: >
+      lxml's XMLParser is used without setting resolve_entities=False or
+      no_network=True. lxml resolves external entities by default, allowing
+      an attacker to read arbitrary server files via XXE.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Always create the parser with safety settings:
+        parser = lxml.etree.XMLParser(
+            resolve_entities=False, no_network=True, load_dtd=False
+        )
+        tree = lxml.etree.fromstring(xml_data, parser)
+    strings:
+      s1:
+        pattern: |-
+          lxml\.etree\.(XMLParser|fromstring|parse)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          resolve_entities\s*=\s*False
+        flags: []
+    condition: "s1 and not s2"

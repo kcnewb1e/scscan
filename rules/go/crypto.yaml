@@ -1,0 +1,84 @@
+rules:
+  - id: go-crypto-001
+    name: Use of math/rand for Security-Sensitive Values
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: go
+    description: >
+      math/rand is used to generate tokens, session IDs, or cryptographic keys.
+      math/rand is a pseudo-random number generator seeded with a deterministic
+      value — its output is predictable. Use crypto/rand for security purposes.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Use crypto/rand:
+        b := make([]byte, 32)
+        _, err := rand.Read(b)   // crypto/rand
+        token := hex.EncodeToString(b)
+      Never seed math/rand with time.Now().UnixNano() — this is predictable.
+    strings:
+      s1:
+        pattern: |-
+          math/rand
+        flags: []
+      s2:
+        pattern: |-
+          rand\.(Intn|Int63|Float64|Read|New)\s*\(
+        flags: []
+      s3:
+        pattern: |-
+          (token|secret|key|session|nonce|csrf|otp|password)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3"
+
+  - id: go-crypto-002
+    name: Use of MD5 or SHA1 from crypto/md5 or crypto/sha1
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: go
+    description: >
+      crypto/md5 or crypto/sha1 is imported and used near security-sensitive
+      operations. MD5 and SHA1 are cryptographically broken and should not be
+      used for password hashing, HMAC, or digital signatures.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      For password hashing: use golang.org/x/crypto/bcrypt or argon2.
+      For HMAC/integrity: use crypto/sha256 or crypto/sha512.
+      For general checksums: SHA-256 is acceptable.
+    strings:
+      s1:
+        pattern: |-
+          ["']crypto/(?:md5|sha1)["']
+        flags: []
+      s2:
+        pattern: |-
+          (password|passwd|secret|token|auth|hmac)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: go-crypto-003
+    name: Hard-coded Secret or Key Literal in Go
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: go
+    description: >
+      A variable with a security-sensitive name is assigned a string literal
+      in source code. Hard-coded secrets are exposed in version control and
+      cannot be rotated without a code change.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures]
+    remediation: >
+      Load secrets from environment variables:
+        secret := os.Getenv("JWT_SECRET")
+      Or use a secrets manager (Vault, AWS SSM Parameter Store).
+    strings:
+      s1:
+        pattern: |-
+          (?:jwtSecret|secretKey|apiKey|hmacKey|encryptionKey|authSecret)\s*=\s*["'][A-Za-z0-9+/=_\-]{8,}["']
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          var\s+(?:jwtSecret|secretKey|apiKey|hmacKey)\s+(?:=\s+)?["'][^"']{8,}["']
+        flags: []
+    condition: "s1 or s2"

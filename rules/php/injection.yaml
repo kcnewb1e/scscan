@@ -1,0 +1,215 @@
+rules:
+  - id: php-sqli-001
+    name: SQL Injection via Direct Variable Interpolation
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      User-supplied input is interpolated directly into an SQL query string.
+      This allows an attacker to manipulate the query structure and read,
+      modify, or delete arbitrary data in the database.
+    remediation: >
+      Use PDO or MySQLi prepared statements with parameterized queries.
+      Never concatenate user input into SQL strings.
+    strings:
+      s1:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[.+?\]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (mysql_query|mysqli_query|pg_query|sqlite_exec|mssql_query)\s*\(
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          ".*\$_(GET|POST|REQUEST|COOKIE)\b.*"
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: php-sqli-002
+    name: SQL Injection via String Concatenation
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      A SQL query is constructed by concatenating a user-controlled variable.
+      Even if the variable appears to come from an intermediate source, trace
+      it back — if it originates from $_GET/$_POST it is injectable.
+    remediation: >
+      Replace string concatenation in SQL with parameterized queries via PDO.
+    strings:
+      s1:
+        pattern: |-
+          \$(?:sql|query|stmt|qry)\s*=\s*["'].*(?:SELECT|INSERT|UPDATE|DELETE|UNION)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \.\s*\$(?!pdo|stmt|db)
+        flags: []
+      s3:
+        pattern: |-
+          (->query\(|mysql_query\(|mysqli_query\()
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3"
+
+  - id: php-sqli-003
+    name: PDO Query Without Prepare (Raw Variable)
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: php
+    description: >
+      $pdo->query() or $db->query() is called with a string containing a
+      variable. Prefer $pdo->prepare() + execute() with placeholders.
+    remediation: >
+      Switch to $stmt = $pdo->prepare("SELECT ... WHERE id = ?");
+      $stmt->execute([$id]);
+    strings:
+      s1:
+        pattern: |-
+          ->(query|exec)\(\s*["'].*\$
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-xss-001
+    name: Reflected XSS via echo/print of Unescaped Input
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: php
+    description: >
+      User input from $_GET, $_POST, or $_REQUEST is echoed to the page
+      without HTML encoding, enabling reflected cross-site scripting.
+    remediation: >
+      Wrap all user-controlled output in htmlspecialchars($val, ENT_QUOTES, 'UTF-8').
+    strings:
+      s1:
+        pattern: |-
+          (echo|print)\s+.*\$_(GET|POST|REQUEST|COOKIE)\s*\[
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-xss-002
+    name: Stored XSS — Unescaped Variable Output
+    severity: HIGH
+    confidence: MEDIUM
+    category: xss
+    language: php
+    description: >
+      A variable (possibly user-originated) is printed directly. If this
+      variable originates from a database row populated by user input,
+      it is a stored XSS vector.
+    remediation: >
+      Use htmlspecialchars() or htmlentities() before echoing any dynamic data.
+    strings:
+      s1:
+        pattern: |-
+          <\?=\s*\$(?!escaped|safe|sanitized)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (echo|print)\s+\$(?!escaped|safe|sanitized)
+        flags: []
+    condition: "s1 or s2"
+
+  - id: php-cmdi-001
+    name: Command Injection via Shell Execution
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      User-supplied data is passed to a shell execution function (exec, system,
+      passthru, shell_exec, popen, proc_open, backtick). An attacker can inject
+      shell metacharacters to execute arbitrary OS commands.
+    remediation: >
+      Avoid shell execution with user input. If unavoidable, use
+      escapeshellarg() / escapeshellcmd() and restrict to a whitelist of allowed values.
+    strings:
+      s1:
+        pattern: |-
+          (exec|system|passthru|shell_exec|popen|proc_open)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          `[^`]*\$_(GET|POST|REQUEST|COOKIE)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[.+?\]
+        flags: []
+    condition: "s1 and s3"
+
+  - id: php-lfi-001
+    name: Local File Inclusion
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      include(), require(), include_once(), or require_once() is called with
+      a variable that may contain user input, allowing path traversal to
+      include arbitrary local files or even remote URLs (RFI when allow_url_include=On).
+    remediation: >
+      Use a whitelist of allowed filenames. Never pass user input directly to
+      include/require. Strip ../ sequences and resolve realpath before inclusion.
+    strings:
+      s1:
+        pattern: |-
+          (include|require)(_once)?\s*\(\s*\$
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-deserial-001
+    name: Insecure Deserialization
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      unserialize() is called with user-controlled data. PHP deserialization
+      can trigger magic methods (__wakeup, __destruct) and lead to RCE via
+      gadget chains in the loaded class hierarchy.
+    remediation: >
+      Use JSON (json_decode) for data exchange. If serialization is needed,
+      sign the payload with HMAC and verify before deserializing, or use
+      allowed_classes parameter (PHP 7+) to restrict deserialized types.
+    strings:
+      s1:
+        pattern: |-
+          unserialize\s*\(
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-eval-001
+    name: Code Injection via eval() with User-Controlled Input
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      eval() is called with a string that includes user-controlled input from
+      $_GET, $_POST, $_REQUEST, $_COOKIE, or file_get_contents(). PHP's eval()
+      executes arbitrary PHP code — an attacker can run any system command,
+      read files, or pivot to further attacks with a single request.
+      [OWASP A03:2021 – Injection | WSTG-INPV-11]
+    remediation: >
+      Remove eval() entirely. There is almost no legitimate use case for eval()
+      with user-supplied input. Alternatives:
+        - Use a whitelist of allowed function names + call_user_func()
+        - Use a proper expression parser (e.g. symfony/expression-language)
+        - Use match/switch for dispatch logic
+      If eval() is used for template rendering, switch to Twig or Smarty with
+      their sandbox extensions enabled.
+    strings:
+      s1:
+        pattern: |-
+          eval\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[|file_get_contents\s*\(|getallheaders\s*\(
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

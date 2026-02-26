@@ -1,0 +1,133 @@
+rules:
+  - id: rb-sqli-001
+    name: SQL Injection via ActiveRecord String Interpolation
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: ruby
+    description: >
+      ActiveRecord's where(), find_by_sql(), or joins() is called with a string
+      that uses Ruby string interpolation (#{}) or concatenation with user input.
+      This bypasses ActiveRecord's query parameterization.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-05]
+    remediation: >
+      Use ActiveRecord's parameterized form:
+        User.where("name = ?", params[:name])
+        User.where(name: params[:name])
+      Never use string interpolation inside SQL query strings.
+    strings:
+      s1:
+        pattern: |-
+          \.(where|find_by_sql|joins|having|select|group|order)\s*\(\s*["'].*#\{
+        flags: []
+      s2:
+        pattern: |-
+          \.(where|find_by_sql)\s*\(\s*["'][^"']*["']\s*\+
+        flags: []
+    condition: "s1 or s2"
+
+  - id: rb-cmdi-001
+    name: Command Injection via system / exec / backtick / Open3
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: ruby
+    description: >
+      system(), exec(), %x{}, backticks, or Open3.capture2 is called with a
+      string that includes user-controlled input. Shell metacharacters allow
+      injection of arbitrary commands.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-12]
+    remediation: >
+      Pass commands as array arguments (no shell expansion):
+        system("ping", "-c", "1", host)  # safe: array form
+        Open3.capture2("ls", "-la", dir)
+      Validate and sanitize any user value that must be used as an argument.
+    strings:
+      s1:
+        pattern: |-
+          (system|exec|spawn|popen|IO\.popen|Open3\.(capture|popen))\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          `[^`]*#\{
+        flags: []
+      s3:
+        pattern: |-
+          (params\[|request\.|@params)
+        flags: [IGNORECASE]
+    condition: "(s1 and s3) or s2"
+
+  - id: rb-eval-001
+    name: Code Injection via eval / instance_eval / class_eval
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: ruby
+    description: >
+      eval(), instance_eval(), class_eval(), or module_eval() is called with
+      a string containing user input. Ruby eval executes arbitrary Ruby code,
+      giving full system access.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-11]
+    remediation: >
+      Remove eval() entirely. Use safe alternatives:
+        - send() with a whitelist of allowed method names
+        - case/when for dispatch logic
+        - A DSL parser that evaluates a restricted syntax only
+    strings:
+      s1:
+        pattern: |-
+          (eval|instance_eval|class_eval|module_eval)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (params\[|request\.|gets|STDIN)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: rb-deser-001
+    name: Insecure Deserialization via Marshal.load
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: ruby
+    description: >
+      Marshal.load() or Marshal.restore() is called with data from an untrusted
+      source. Ruby Marshal can instantiate arbitrary classes and call their methods
+      during deserialization, leading to RCE via gadget chains.
+      [OWASP Top 10 A08:2021 – Software and Data Integrity Failures | WSTG-INPV-11]
+    remediation: >
+      Never deserialize Marshal data from untrusted sources.
+      Use JSON.parse() or other safe serialization formats for external data.
+      If cookies store serialized data, use Rails' MessageVerifier to sign and verify.
+    strings:
+      s1:
+        pattern: |-
+          Marshal\.(load|restore)\s*\(
+        flags: []
+    condition: "s1"
+
+  - id: rb-ssrf-001
+    name: SSRF via Net::HTTP / open-uri with User-Controlled URL
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: ruby
+    description: >
+      Net::HTTP.get(), URI.open(), or Faraday/HTTParty is called with a URL
+      derived from user input. Attackers can reach internal services, AWS metadata
+      (169.254.169.254), or enumerate internal ports.
+      [OWASP Top 10 A10:2021 – SSRF | OWASP API7:2023 – SSRF | WSTG-INPV-19]
+    remediation: >
+      Validate the URL against an allowlist of permitted domains.
+      Parse with URI.parse and check the host against allowed_hosts.
+      Block private/loopback IP ranges using ipaddr gem.
+    strings:
+      s1:
+        pattern: |-
+          (Net::HTTP\.get|URI\.open|open\s*\(|Faraday\.get|HTTParty\.get)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (params\[|request\.|@params)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

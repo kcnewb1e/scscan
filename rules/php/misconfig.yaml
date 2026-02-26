@@ -1,0 +1,124 @@
+rules:
+  - id: php-cfg-001
+    name: phpinfo() Exposed Without Authentication
+    severity: HIGH
+    confidence: HIGH
+    category: misconfiguration
+    language: php
+    description: >
+      phpinfo() is called in a file without any apparent authentication guard.
+      phpinfo() reveals the PHP version, loaded modules, configuration values,
+      environment variables, and server paths — all useful for attackers.
+      [OWASP Top 10 A05:2021 – Security Misconfiguration | WSTG-CONF-02]
+    remediation: >
+      Remove phpinfo() from production code entirely.
+      If needed for debugging, restrict the file to localhost or admin IP ranges
+      using server configuration (e.g. Nginx allow/deny directives).
+    strings:
+      s1:
+        pattern: |-
+          phpinfo\s*\(\s*\)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_SESSION\s*\[.+?\]|is_admin|check_auth|require_login
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: php-cfg-002
+    name: Error Display Enabled in Configuration
+    severity: MEDIUM
+    confidence: HIGH
+    category: misconfiguration
+    language: php
+    description: >
+      display_errors is set to On or error_reporting is set to E_ALL without
+      being suppressed before output. Displaying errors to end users leaks
+      stack traces, file paths, database queries, and internal logic.
+      [OWASP Top 10 A05:2021 – Security Misconfiguration | WSTG-CONF-07]
+    remediation: >
+      Set display_errors = Off and log_errors = On in production php.ini.
+      Route errors to a log file accessible only to administrators.
+      Use a centralized error handler that returns generic messages to users.
+    strings:
+      s1:
+        pattern: |-
+          ini_set\s*\(\s*['"]display_errors['"]\s*,\s*['"]?(1|On|true)['"]?
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          error_reporting\s*\(\s*E_ALL\s*\)
+        flags: []
+    condition: "s1 or s2"
+
+  - id: php-cfg-003
+    name: var_dump / print_r of Sensitive Data in Production
+    severity: MEDIUM
+    confidence: LOW
+    category: misconfiguration
+    language: php
+    description: >
+      var_dump() or print_r() is called on what appears to be user data,
+      database results, or request parameters. These debug functions expose
+      full data structures to the browser, leaking internal application state.
+      [OWASP Top 10 A05:2021 – Security Misconfiguration | WSTG-CONF-07]
+    remediation: >
+      Remove all var_dump() and print_r() calls from production code.
+      Use a proper logging framework that writes to files, not stdout.
+    strings:
+      s1:
+        pattern: |-
+          (var_dump|print_r|var_export)\s*\(\s*\$_(GET|POST|REQUEST|SESSION|SERVER|COOKIE)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (var_dump|print_r)\s*\(\s*\$(?:row|result|user|data|query|response)
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: php-cfg-004
+    name: Default or Weak Admin Credentials Hard-coded
+    severity: CRITICAL
+    confidence: MEDIUM
+    category: misconfiguration
+    language: php
+    description: >
+      Admin username and password appear to be hard-coded with common default
+      values (admin/admin, admin/password, root/root). If reached by an attacker,
+      the application is trivially compromised.
+      [OWASP Top 10 A05:2021 – Security Misconfiguration | WSTG-CONF-08]
+    remediation: >
+      Remove all hard-coded credentials. Force password change on first login.
+      Store credentials in environment variables or a secrets manager.
+    strings:
+      s1:
+        pattern: |-
+          ['"](?:admin|administrator|root|superuser)['"]\s*(?:=>|,)\s*['"](?:admin|password|1234|root|pass|secret|123456)['"]
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-cfg-005
+    name: Sensitive Information Exposed in Exception / Error Message
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: misconfiguration
+    language: php
+    description: >
+      Exception messages including SQL queries, file paths, or stack traces
+      are output directly to the user via echo or print. This aids attackers
+      in understanding application internals.
+      [OWASP Top 10 A05:2021 | WSTG-ERRH-01]
+    remediation: >
+      Catch exceptions and return generic error messages to users.
+      Log full exception details server-side only.
+      Use a custom error handler: set_exception_handler() / set_error_handler().
+    strings:
+      s1:
+        pattern: |-
+          (echo|print)\s+\$e\s*->\s*(getMessage|getTrace|__toString)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (echo|print)\s+\$(?:exception|error|err|ex)\s*->\s*getMessage
+        flags: [IGNORECASE]
+    condition: "s1 or s2"

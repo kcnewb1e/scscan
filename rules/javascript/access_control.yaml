@@ -1,0 +1,109 @@
+rules:
+  - id: js-ac-001
+    name: IDOR — User-Supplied ID Used in DB Query Without Ownership Check
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: javascript
+    description: >
+      A route handler uses req.params.id or req.query.id directly in a database
+      query without filtering by the authenticated user's ID. An attacker can
+      enumerate numeric IDs to access other users' records.
+      [OWASP Top 10 A01:2021 – Broken Access Control | OWASP API1:2023 – BOLA | WSTG-ATHZ-04]
+    remediation: >
+      Always scope queries to the authenticated user:
+        db.query("SELECT ... WHERE id = ? AND user_id = ?", [id, req.user.id])
+      Verify the returned object belongs to req.user.id before returning it.
+    strings:
+      s1:
+        pattern: |-
+          req\.(params|query)\.(id|user_id|order_id|account_id|doc_id)
+        flags: []
+      s2:
+        pattern: |-
+          (\.find(ById|One)?\s*\(|\.findByPk\s*\(|WHERE\s+id\s*=)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (req\.user\.(id|_id)|userId\s*:\s*req\.user)
+        flags: []
+    condition: "s1 and s2 and not s3"
+
+  - id: js-ac-002
+    name: Missing Authentication Middleware on Sensitive Route
+    severity: HIGH
+    confidence: LOW
+    category: access_control
+    language: javascript
+    description: >
+      A route handling administrative or sensitive operations (delete, admin,
+      export, bulk) does not appear to apply an authentication or authorization
+      middleware (e.g. authenticate, isAdmin, requireAuth).
+      [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Apply middleware to all protected routes:
+        router.delete('/users/:id', authenticate, isAdmin, deleteUserHandler)
+      Enforce default-deny: every route must explicitly declare its auth requirements.
+    strings:
+      s1:
+        pattern: |-
+          (router|app)\.(get|post|put|delete|patch)\s*\(\s*['"][^'"]*(?:admin|delete|export|bulk|manage|reset)[^'"]*['"]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (authenticate|isAdmin|requireAuth|verifyToken|checkPermission|passport\.authenticate)
+        flags: []
+    condition: "s1 and not s2"
+
+  - id: js-ac-003
+    name: Open Redirect via res.redirect with User Input
+    severity: MEDIUM
+    confidence: HIGH
+    category: access_control
+    language: javascript
+    description: >
+      res.redirect() is called with a URL derived from request query parameters
+      or body without validating the destination. Attackers exploit open redirects
+      for OAuth token theft and phishing.
+      [OWASP Top 10 A01:2021 | WSTG-CLNT-04]
+    remediation: >
+      Parse the URL and verify the hostname is in an allowlist:
+        const url = new URL(target, 'http://localhost');
+        if (!ALLOWED_HOSTS.includes(url.hostname)) return res.status(400).send('Invalid redirect');
+      For internal redirects, only accept paths starting with /.
+    strings:
+      s1:
+        pattern: |-
+          res\.redirect\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          req\.(query|body|params)\[?\s*['"](?:next|url|redirect|return|goto|target|dest)['"]
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: js-ac-004
+    name: JWT Payload Trusted Without Verification (Decoded Without Secret)
+    severity: CRITICAL
+    confidence: HIGH
+    category: access_control
+    language: javascript
+    description: >
+      A JWT is decoded (base64-decoded) to read claims without verifying the
+      signature against a secret key. An attacker can forge any payload by
+      creating a new JWT with alg=none or a known/weak secret.
+      [OWASP Top 10 A01:2021 | OWASP API2:2023 – Broken Authentication | WSTG-ATHN-01]
+    remediation: >
+      Always verify: jwt.verify(token, SECRET, { algorithms: ['HS256'] })
+      Never use jwt.decode() for authorization decisions — it does not verify the signature.
+      Set token expiry (exp claim) and validate it.
+    strings:
+      s1:
+        pattern: |-
+          jwt\.decode\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (req\.user|userRole|isAdmin|userId)\s*=.*jwt\.decode
+        flags: []
+    condition: "s1 or s2"

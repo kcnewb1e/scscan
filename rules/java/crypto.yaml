@@ -1,0 +1,121 @@
+rules:
+  - id: java-crypto-001
+    name: Use of DES or 3DES (Weak Cipher)
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: java
+    description: >
+      DES (56-bit key) or 3DES (112-bit effective) is used for encryption.
+      DES is trivially broken by brute-force; 3DES is deprecated by NIST (2023)
+      and vulnerable to Sweet32 birthday attacks on long-running connections.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Replace with AES-256-GCM:
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+      AES-GCM provides both confidentiality and authenticated integrity.
+    strings:
+      s1:
+        pattern: |-
+          Cipher\.getInstance\s*\(\s*["'](?:DES|DESede|3DES|TripleDES)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: java-crypto-002
+    name: Use of MD5 or SHA1 MessageDigest for Password/Security Purpose
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: java
+    description: >
+      MessageDigest.getInstance("MD5") or "SHA-1" is used near password or
+      credential handling. MD5 and SHA-1 are broken for security purposes;
+      GPU attacks crack them in seconds with rainbow tables.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Use a password hashing library:
+        BCrypt, PBKDF2, or Argon2 (Bouncy Castle).
+      For checksums only (non-security): SHA-256 is acceptable.
+    strings:
+      s1:
+        pattern: |-
+          MessageDigest\.getInstance\s*\(\s*["'](?:MD5|SHA-1|SHA1)["']
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (password|passwd|credential|secret|auth)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: java-crypto-003
+    name: Insecure Random — java.util.Random for Security Purpose
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: java
+    description: >
+      java.util.Random is used to generate tokens, keys, or session IDs.
+      Random is a linear congruential generator (LCG) — its output is predictable
+      after observing a few values. Use SecureRandom for all security-sensitive values.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Replace java.util.Random with java.security.SecureRandom:
+        SecureRandom sr = new SecureRandom();
+        byte[] token = new byte[32];
+        sr.nextBytes(token);
+    strings:
+      s1:
+        pattern: |-
+          new\s+Random\s*\(\s*\)
+        flags: []
+      s2:
+        pattern: |-
+          (token|session|key|secret|nonce|csrf|otp|password)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: java-crypto-004
+    name: ECB Mode Block Cipher
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: java
+    description: >
+      A block cipher is instantiated with ECB (Electronic Code Book) mode.
+      ECB mode does not use an IV; identical plaintext blocks produce identical
+      ciphertext, revealing data patterns and making the cipher semantically insecure.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Use AES/GCM/NoPadding (authenticated encryption) or at minimum AES/CBC/PKCS5Padding
+      with a random IV. Never use ECB for anything beyond single-block data.
+    strings:
+      s1:
+        pattern: |-
+          Cipher\.getInstance\s*\(\s*["'][^"']*(?:ECB|/ECB/)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: java-crypto-005
+    name: Hard-coded Cryptographic Key in Source
+    severity: CRITICAL
+    confidence: HIGH
+    category: cryptography
+    language: java
+    description: >
+      An encryption or HMAC key is hard-coded as a string or byte literal.
+      Keys embedded in source code are exposed to anyone with repository access
+      and cannot be rotated without a code deployment.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures]
+    remediation: >
+      Load keys from environment variables or a secrets manager (AWS KMS, Vault).
+      For key derivation use PBKDF2 or HKDF with a non-hardcoded secret.
+    strings:
+      s1:
+        pattern: |-
+          (SecretKeySpec|SecretKey|IvParameterSpec)\s*\(\s*["'][A-Za-z0-9+/=]{8,}["']\.getBytes
+        flags: []
+      s2:
+        pattern: |-
+          private\s+(?:static\s+)?(?:final\s+)?(?:String|byte\[\])\s+(?:KEY|SECRET|IV|AES_KEY|HMAC_KEY)\s*=
+        flags: []
+    condition: "s1 or s2"

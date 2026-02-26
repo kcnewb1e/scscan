@@ -1,0 +1,155 @@
+rules:
+  - id: gen-ac-001
+    name: IDOR — Direct Object Reference Without Ownership Validation
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      A resource is fetched by a user-supplied ID without verifying that the
+      authenticated user is authorized to access that specific record. An attacker
+      can enumerate IDs to access other users' data.
+      [OWASP A01:2021 – Broken Access Control | OWASP API1:2023 – BOLA | WSTG-ATHZ-04]
+    remediation: >
+      Scope every data query to the authenticated user's identity:
+        # Wrong:
+        record = Record.find(params[:id])
+        # Right:
+        record = Record.find_by(id: params[:id], user_id: current_user.id)
+      Use resource-based authorization (e.g., Pundit, CanCanCan, django-guardian,
+      Spring Security ACL) to enforce ownership checks at the object level.
+    strings:
+      s1:
+        pattern: |-
+          (\.find\s*\(\s*params|\.findById\s*\(\s*req\.|\.get\s*\(\s*request\.|WHERE\s+id\s*=\s*.*params)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (current_user|session\[|auth\.user|request\.user|@current_user)
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: gen-ac-002
+    name: Missing Authorization Check Before Privileged Operation
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      A sensitive or privileged operation (delete, admin action, role change,
+      password reset, account merge) is performed without a preceding authorization
+      check verifying the caller's role or permission.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Add explicit authorization before every sensitive operation:
+        - Rails: authorize @resource (Pundit) or can?(:destroy, @resource) (CanCanCan)
+        - Django: @permission_required('app.delete_model')
+        - Express: requireRole('admin') middleware
+        - Spring: @PreAuthorize("hasRole('ADMIN')")
+      Never rely solely on URL obscurity for access control.
+    strings:
+      s1:
+        pattern: |-
+          (\.destroy\(\)|\.delete\(\)|\.drop\(\)|DELETE\s+FROM|role\s*=\s*['"]admin|is_admin\s*=\s*true)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (authorize|can\?|current_user\.admin|hasRole|@PreAuthorize|require_permission|permission_required)
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: gen-ac-003
+    name: Privilege Escalation — User-Controlled Role or Permission Field
+    severity: CRITICAL
+    confidence: HIGH
+    category: access_control
+    language: generic
+    description: >
+      A role, permission, is_admin, or privilege field is read directly from
+      user-controlled input (request body, query string, cookie) and applied to
+      an authorization decision or stored without sanitization. An attacker
+      can self-assign admin privileges.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Never trust role or privilege data from the client. Store roles server-side
+      and load them from your authorization system:
+        # Wrong:
+        user.role = params[:role]
+        # Right:
+        user.role = 'viewer'  # always set a safe default; admin grants via admin UI only
+      Validate role updates through a dedicated admin-only endpoint with its own
+      access control.
+    strings:
+      s1:
+        pattern: |-
+          (params\[.*(role|is_admin|admin|permission|privilege)|request\.(body|args|POST)\[.*(role|admin|permission))
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (\.role\s*=|\.is_admin\s*=|\.permissions\s*=|setRole\s*\()
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-ac-004
+    name: Insecure Direct File Access — User-Controlled Path to Sensitive File
+    severity: HIGH
+    confidence: HIGH
+    category: access_control
+    language: generic
+    description: >
+      A file path is constructed from user-supplied input and opened directly
+      without canonicalization or a path-traversal check. An attacker can use
+      ../ sequences to escape the intended directory and read sensitive files
+      such as /etc/passwd, application config, or database files.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-04 | WSTG-INPV-12]
+    remediation: >
+      Canonicalize the path and assert it is within the allowed base directory:
+        import os
+        base = '/var/app/uploads'
+        safe_path = os.path.realpath(os.path.join(base, filename))
+        assert safe_path.startswith(base + os.sep)
+      Use basename() to strip any directory components from user-supplied filenames.
+      Prefer serving files via a CDN or object storage with pre-signed URLs.
+    strings:
+      s1:
+        pattern: |-
+          (open\s*\(|file_get_contents\s*\(|readFile\s*\(|FileInputStream\s*\(|Files\.read)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (params\[|request\.|req\.|getParameter\s*\(|\.GET\[|\.POST\[|\$_GET|\$_POST|\$_REQUEST)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-ac-005
+    name: Forced Browsing — Unauthenticated Access to Sensitive Endpoint
+    severity: HIGH
+    confidence: LOW
+    category: access_control
+    language: generic
+    description: >
+      A route or endpoint that performs a sensitive action (profile update,
+      admin panel, API management, user listing) does not check for authentication.
+      Unauthenticated users may directly browse to these URLs.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-04]
+    remediation: >
+      Protect all non-public routes with authentication middleware applied at
+      the router or framework level, not per-endpoint:
+        - Express: app.use('/api', authenticate)
+        - Flask: @login_required on blueprints
+        - Rails: before_action :authenticate_user! in ApplicationController
+      Deny by default; explicitly opt routes into public access.
+    strings:
+      s1:
+        pattern: |-
+          (\/profile|\/settings|\/account|\/admin|\/dashboard|\/users|\/api\/v\d)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (router\.(get|post|put|delete)|@app\.route|@(Get|Post|Delete)Mapping)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (authenticate|login_required|@jwt_required|before_action|isAuthenticated|requireAuth)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and not s3"

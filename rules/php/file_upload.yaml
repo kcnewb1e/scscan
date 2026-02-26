@@ -1,0 +1,77 @@
+rules:
+  - id: php-upload-001
+    name: Unrestricted File Upload
+    severity: CRITICAL
+    confidence: HIGH
+    category: file_upload
+    language: php
+    description: >
+      A file upload handler moves uploaded files without validating
+      the file extension or MIME type. An attacker can upload a PHP
+      webshell and achieve remote code execution.
+    remediation: >
+      Whitelist allowed extensions (e.g., jpg, png, pdf). Store uploads
+      outside the webroot or use a CDN. Rename files with a random UUID.
+      Never trust $_FILES['name'] or ['type'] — both are attacker-controlled.
+    strings:
+      s1:
+        pattern: |-
+          move_uploaded_file\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_FILES\s*\[
+        flags: []
+      s3:
+        pattern: |-
+          (in_array|preg_match|whitelist|allowedExt)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and not s3"
+
+  - id: php-upload-002
+    name: File Upload MIME Type Trusted From Client
+    severity: HIGH
+    confidence: MEDIUM
+    category: file_upload
+    language: php
+    description: >
+      The uploaded file type is validated using $_FILES['type'], which
+      is sent by the browser and fully attacker-controlled. A malicious
+      file with a spoofed MIME type will bypass this check.
+    remediation: >
+      Use PHP's finfo_file() or mime_content_type() to detect the actual
+      MIME type from file content (magic bytes), not from the client header.
+    strings:
+      s1:
+        pattern: |-
+          \$_FILES\s*\[.+?\]\s*\[\s*['"]type['"]\s*\]
+        flags: []
+    condition: "s1"
+
+  - id: php-path-traversal-001
+    name: Path Traversal via User-Controlled Filename
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: php
+    description: >
+      A filename or path is constructed using user input without stripping
+      directory traversal sequences (../). An attacker can read or write
+      files outside the intended directory.
+    remediation: >
+      Use basename() to strip directory components. Resolve realpath() and
+      verify the result starts with the expected base directory.
+    strings:
+      s1:
+        pattern: |-
+          (file_get_contents|fopen|readfile|file|unlink)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[
+        flags: []
+      s3:
+        pattern: |-
+          (basename|realpath|str_replace.*\.\.\/)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and not s3"

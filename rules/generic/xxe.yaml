@@ -1,0 +1,80 @@
+rules:
+  - id: gen-xxe-001
+    name: XXE — DOCTYPE / ENTITY Declaration in XML Input
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: generic
+    description: >
+      An XML document containing a DOCTYPE declaration with ENTITY definitions
+      is parsed without disabling external entity processing. A malicious
+      <!DOCTYPE> with <!ENTITY xxe SYSTEM "file:///etc/passwd"> can read
+      arbitrary local files or trigger SSRF to internal services.
+      [OWASP A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Disable DOCTYPE and external entities in your XML parser:
+        - PHP DOMDocument: LIBXML_NOENT must NOT be set; use libxml_disable_entity_loader(true)
+        - Python: use defusedxml instead of stdlib xml
+        - Java: factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        - Go: use encoding/xml (safe by default — no entity expansion)
+      Reject any input containing <!DOCTYPE or <!ENTITY at the application layer.
+    strings:
+      s1:
+        pattern: |-
+          <!DOCTYPE\s+\w+\s+\[|<!ENTITY\s+\w+\s+SYSTEM
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-xxe-002
+    name: XXE — XML Parser with External Entity Processing Enabled
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: generic
+    description: >
+      An XML parsing function is called with a flag or option that enables
+      external entity loading (LIBXML_NOENT, resolve_entities=True, etc.).
+      This allows XXE even when the caller does not craft the DOCTYPE — the
+      parser will follow any SYSTEM or PUBLIC entity references in the input.
+      [OWASP A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Remove entity-enabling flags from all XML parse calls.
+      Use safe defaults or a security-hardened wrapper library:
+        - PHP: remove LIBXML_NOENT; call libxml_disable_entity_loader(true) at startup
+        - Python: replace xml.etree / xml.dom with defusedxml
+        - Ruby: use Nokogiri with noent: false (default)
+        - .NET: set XmlReaderSettings.DtdProcessing = DtdProcessing.Prohibit
+    strings:
+      s1:
+        pattern: |-
+          (LIBXML_NOENT|resolve_entities\s*=\s*True|DtdProcessing\.Parse|setExpandEntityReferences\s*\(\s*true)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-xxe-003
+    name: XXE — Unsafe XML Parsing Function Used
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: generic
+    description: >
+      A known-unsafe XML parsing function is called with data from an external
+      source. Functions like simplexml_load_string, xml.dom.minidom.parseString,
+      and SAXParser are vulnerable to XXE unless explicitly hardened.
+      [OWASP A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Replace with safe alternatives:
+        - PHP: use SimpleXMLElement with libxml_disable_entity_loader(true) pre-called
+        - Python: defusedxml.ElementTree.fromstring() or defusedxml.minidom.parseString()
+        - Java: SAXParserFactory with setFeature("http://xml.org/sax/features/external-general-entities", false)
+        - Ruby: Nokogiri::XML(input) — safe by default (DTD processing disabled)
+    strings:
+      s1:
+        pattern: |-
+          (simplexml_load_string|simplexml_load_file|xml\.dom\.minidom\.parse|minidom\.parseString|SAXParser\.parse|XMLReader\.parse)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (params\[|request\.|req\.|stdin|file_get_contents|body|input)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

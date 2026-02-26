@@ -1,0 +1,96 @@
+rules:
+  - id: gen-redir-001
+    name: Open Redirect — User-Controlled URL in Redirect Response
+    severity: MEDIUM
+    confidence: HIGH
+    category: injection
+    language: generic
+    description: >
+      A redirect (HTTP 301/302/307) is issued using a URL taken directly from a
+      user-controlled parameter (next, redirect, url, return_to, goto, dest).
+      Attackers craft phishing links that start with the legitimate domain and
+      redirect victims to a malicious site after clicking.
+      [OWASP A01:2021 – Broken Access Control | WSTG-CLNT-04]
+    remediation: >
+      Validate the redirect target against an explicit allowlist of trusted domains
+      or paths. Prefer relative paths:
+        # Wrong:
+        redirect(request.args['next'])
+        # Right (relative path only):
+        next_url = request.args.get('next', '/')
+        if not next_url.startswith('/') or '//' in next_url:
+            next_url = '/'
+        return redirect(next_url)
+      Use url_is_safe() helpers provided by your framework (e.g., Django's is_safe_url).
+    strings:
+      s1:
+        pattern: |-
+          (redirect|header\s*\(\s*['"]Location:|res\.redirect|HttpResponseRedirect|sendRedirect|response\.redirect)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (params\[|request\.(args|GET|POST|query|param)|req\.(query|body|params)|getParameter\s*\()
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (next|return_to|redirect_uri|redirect_url|goto|dest|destination|url|callback)\b
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3"
+
+  - id: gen-redir-002
+    name: Open Redirect — Unvalidated Host in Location Header
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: generic
+    description: >
+      A Location header is set with an absolute URL that includes a host derived
+      from user input or the Host header. Attackers can manipulate the Host header
+      or inject a URL with a different host to redirect users to attacker-controlled
+      infrastructure.
+      [OWASP A01:2021 – Broken Access Control | WSTG-CLNT-04]
+    remediation: >
+      Never construct absolute redirect URLs from the Host header or user input.
+      Use hardcoded base URLs from application configuration:
+        base = settings.BASE_URL  # e.g., "https://app.example.com"
+        return redirect(base + safe_path)
+      If the Host header must be used, validate it against an allowlist.
+    strings:
+      s1:
+        pattern: |-
+          (Location\s*[:=]|header\s*\(\s*['"]Location:)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (HTTP_HOST|request\.host|req\.headers\[.host|getHeader\s*\(\s*['"]Host)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-redir-003
+    name: Open Redirect — JavaScript / Meta Refresh with User Input
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: generic
+    description: >
+      A client-side redirect using window.location, document.location, or an HTML
+      meta refresh tag is constructed with user-controlled data. An attacker can
+      inject a malicious URL via query parameters or DOM sources, redirecting users
+      without a server-side response.
+      [OWASP A01:2021 – Broken Access Control | WSTG-CLNT-04]
+    remediation: >
+      Validate the target URL client-side using the same rules as server-side:
+        const url = new URL(target, window.location.origin);
+        if (url.origin !== window.location.origin) throw new Error('Forbidden redirect');
+        window.location = url.pathname + url.search;
+      Prefer server-side redirects over client-side ones.
+    strings:
+      s1:
+        pattern: |-
+          (window\.location\s*=|document\.location\s*=|location\.href\s*=|location\.replace\s*\()
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (URLSearchParams|location\.search|window\.location\.search|document\.URL|document\.referrer)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

@@ -1,0 +1,74 @@
+rules:
+  - id: rb-crypto-001
+    name: Use of MD5 or SHA1 for Password Hashing
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: ruby
+    description: >
+      Digest::MD5 or Digest::SHA1 is used near password or credential handling.
+      These algorithms are too fast and cryptographically broken for passwords —
+      GPU attacks can crack millions of hashes per second.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Use bcrypt-ruby:
+        BCrypt::Password.create(password, cost: 12)
+        BCrypt::Password.new(stored_hash) == input_password
+      Rails users: use has_secure_password which uses bcrypt automatically.
+    strings:
+      s1:
+        pattern: |-
+          Digest::(MD5|SHA1)\.(hexdigest|digest|base64digest)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (password|passwd|secret|credential)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: rb-crypto-002
+    name: Weak Random for Security Purpose (rand / SecureRandom Misuse)
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: ruby
+    description: >
+      Kernel#rand or Random.rand is used to generate security-sensitive values
+      (tokens, session IDs, OTPs). These are not cryptographically secure.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures | WSTG-CRYP-04]
+    remediation: >
+      Use SecureRandom:
+        SecureRandom.hex(32)        # URL-safe token
+        SecureRandom.urlsafe_base64(32)
+        SecureRandom.random_bytes(32)
+    strings:
+      s1:
+        pattern: |-
+          \brand\s*\(|\bRandom\.rand\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (token|secret|key|session|nonce|csrf|otp|password)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: rb-crypto-003
+    name: Hard-coded Secret Key in Ruby/Rails
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: ruby
+    description: >
+      A Rails secret_key_base, JWT secret, or API key is hard-coded as a string
+      literal in the source. This allows token forgery if the repository is leaked.
+      [OWASP Top 10 A02:2021 – Cryptographic Failures]
+    remediation: >
+      Use Rails credentials (rails credentials:edit) or environment variables:
+        secret = ENV.fetch('SECRET_KEY_BASE')
+      Never commit secrets to version control.
+    strings:
+      s1:
+        pattern: |-
+          (secret_key_base|jwt_secret|api_key|secret_token)\s*[:=]\s*['"][A-Za-z0-9+/=_\-]{20,}['"]
+        flags: [IGNORECASE]
+    condition: "s1"

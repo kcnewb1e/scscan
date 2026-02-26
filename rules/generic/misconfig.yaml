@@ -1,0 +1,218 @@
+rules:
+  - id: gen-misc-001
+    name: Debug Mode Enabled in Production Configuration
+    severity: HIGH
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      The application has debug mode, development mode, or verbose error reporting
+      explicitly enabled. Debug mode typically exposes stack traces, environment
+      variables, request/response details, and interactive debugger endpoints
+      (Werkzeug, Rails console) to end users.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-02]
+    remediation: >
+      Disable debug mode in all production configurations:
+        - Flask/Django: DEBUG = False / FLASK_DEBUG=0
+        - Rails: config.log_level = :info (not :debug)
+        - Node/Express: NODE_ENV=production
+        - Spring Boot: logging.level.root=WARN
+      Use environment-specific config files and never deploy with debug=True.
+    strings:
+      s1:
+        pattern: |-
+          (DEBUG\s*=\s*True|debug\s*=\s*true|debug\s*:\s*true|FLASK_DEBUG\s*=\s*1|APP_DEBUG\s*=\s*true|\.set\s*\(\s*['"]debug['"]\s*,\s*true)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-misc-002
+    name: Default or Hard-Coded Database Credentials
+    severity: CRITICAL
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      A database connection string or credentials use well-known default values
+      (root with no password, admin/admin, postgres/postgres, etc.) or credentials
+      are hard-coded as string literals in source code. Leaked repositories or
+      compromised hosts immediately expose the database.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-07]
+    remediation: >
+      Load database credentials exclusively from environment variables or a
+      secrets manager:
+        DB_PASSWORD = os.environ['DB_PASSWORD']   # Python
+        password: <%= ENV['DB_PASSWORD'] %>        # Rails database.yml
+      Rotate any credentials that may have been committed. Never use empty
+      passwords or vendor defaults in any environment.
+    strings:
+      s1:
+        pattern: |-
+          (password\s*[:=]\s*['"]?(root|admin|password|1234|123456|postgres|mysql|toor|changeme|default|pass)['"]?)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (DB_PASS|database_password|db_password|MYSQL_ROOT_PASSWORD|POSTGRES_PASSWORD)\s*[:=]\s*['"][^'"]{0,20}['"]
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: gen-misc-003
+    name: Exposed Administrative or Debug Endpoint
+    severity: HIGH
+    confidence: MEDIUM
+    category: misconfiguration
+    language: generic
+    description: >
+      An administrative, health-check, metrics, or debug endpoint is registered
+      without authentication. Endpoints like /debug, /console, /metrics, /env,
+      /actuator, /phpinfo expose sensitive runtime information or allow
+      unauthenticated administrative actions.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-05]
+    remediation: >
+      Restrict sensitive endpoints to internal networks or require authentication:
+        - Spring Actuator: management.endpoints.web.exposure.include=health,info (only)
+          and management.endpoint.*.enabled=false for dangerous ones
+        - Express /metrics: apply IP allowlist or bearer token middleware
+        - Disable /phpinfo.php entirely in production
+        - Put debug endpoints behind a VPN or IP allowlist
+    strings:
+      s1:
+        pattern: |-
+          (\/debug|\/console|\/phpinfo|\/actuator|\/metrics|\/env|\/heapdump|\/threaddump|\/trace)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (router\.(get|all)|@app\.route|app\.(get|use)|@(Get|RequestMapping)|add_url_rule)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-misc-004
+    name: Insecure TLS / SSL Configuration — Weak Protocol or Cipher
+    severity: HIGH
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      TLS 1.0, TLS 1.1, SSL 2.0, or SSL 3.0 is enabled, or a known-weak cipher
+      (RC4, DES, 3DES, NULL, EXPORT) is explicitly allowed. Weak protocols are
+      vulnerable to POODLE, BEAST, and SLOTH attacks.
+      [OWASP A02:2021 – Cryptographic Failures | WSTG-CRYP-07]
+    remediation: >
+      Configure your TLS stack to accept only TLS 1.2 and TLS 1.3:
+        - Nginx: ssl_protocols TLSv1.2 TLSv1.3;
+                 ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:...';
+        - Python ssl: context.minimum_version = ssl.TLSVersion.TLSv1_2
+        - Java: SSLContext.getInstance("TLSv1.3")
+      Use Mozilla SSL Configuration Generator for recommended cipher suites.
+    strings:
+      s1:
+        pattern: |-
+          (SSLv2|SSLv3|TLSv1\b|TLSv1\.0|TLSv1\.1|ssl2|ssl3|tls1_0|tls1_1)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (RC4|DES\b|3DES|EXPORT|NULL cipher|cipher.*RC4|cipher.*DES)
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: gen-misc-005
+    name: SSL Certificate Verification Disabled
+    severity: HIGH
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      SSL/TLS certificate verification is explicitly disabled, allowing
+      man-in-the-middle attacks where an attacker can intercept encrypted traffic.
+      This is commonly done during development but left in production by mistake.
+      [OWASP A02:2021 – Cryptographic Failures | WSTG-CRYP-07]
+    remediation: >
+      Always enable certificate verification:
+        - Python requests: requests.get(url, verify=True)  # default; never pass verify=False
+        - Go: tls.Config{InsecureSkipVerify: false}  # default
+        - Node.js: NODE_TLS_REJECT_UNAUTHORIZED=1  # default
+        - Java: never call trustManager.checkServerTrusted() with empty body
+      For self-signed certs in dev/test, add the CA to your trust store instead.
+    strings:
+      s1:
+        pattern: |-
+          (verify\s*=\s*False|InsecureSkipVerify\s*:\s*true|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|CURLOPT_SSL_VERIFYPEER.*false|ssl_verify\s*=\s*false)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-misc-006
+    name: Directory Listing Enabled
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: misconfiguration
+    language: generic
+    description: >
+      Web server or framework configuration enables directory listing (autoindex on,
+      Options Indexes, ServeDirectory, etc.). This exposes all files in the served
+      directory, potentially revealing source code, config files, and sensitive data.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-04]
+    remediation: >
+      Disable directory listing in your web server:
+        - Nginx: autoindex off; (default)
+        - Apache: Options -Indexes
+        - Express: serve-static with { dotfiles: 'deny' } and no index option
+      Ensure application directories and upload folders are not directly served.
+    strings:
+      s1:
+        pattern: |-
+          (autoindex\s+on|Options\s+.*Indexes|serveIndex\(|serveStatic.*index\s*:|DirectoryBrowse\s+On)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-misc-007
+    name: Server Version Disclosure in Response Headers
+    severity: LOW
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      Server, X-Powered-By, or X-AspNet-Version headers expose the web server
+      software name and version to clients. Attackers use this information to
+      target known CVEs for that specific server version.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-05]
+    remediation: >
+      Remove or suppress version-disclosing headers:
+        - Nginx: server_tokens off;
+        - Apache: ServerTokens Prod; ServerSignature Off
+        - Express: app.disable('x-powered-by')
+        - ASP.NET: <httpRuntime enableVersionHeader="false">
+    strings:
+      s1:
+        pattern: |-
+          (server_tokens\s+on|ServerTokens\s+Full|X-Powered-By\s*[:=]|X-AspNet-Version)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-misc-008
+    name: CORS Misconfiguration — Dynamic Origin Reflection
+    severity: HIGH
+    confidence: HIGH
+    category: misconfiguration
+    language: generic
+    description: >
+      The server reflects the Origin header value directly into the
+      Access-Control-Allow-Origin response header without validating it against
+      an allowlist. Combined with Access-Control-Allow-Credentials: true, any
+      authenticated request can be read from any website.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-07]
+    remediation: >
+      Validate the Origin against a hardcoded allowlist before reflecting it:
+        allowed = {"https://app.example.com", "https://admin.example.com"}
+        origin = request.headers.get("Origin")
+        if origin in allowed:
+            response.headers["Access-Control-Allow-Origin"] = origin
+      Never use request.headers["Origin"] directly as the ACAO value.
+    strings:
+      s1:
+        pattern: |-
+          (Access-Control-Allow-Origin.*request\.(headers|origin)|acao.*req\.(headers|get)|origin\s*=\s*req\.headers\[.origin)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          Access-Control-Allow-Credentials\s*[:=]\s*['"]?true
+        flags: [IGNORECASE]
+    condition: "s1 or (s1 and s2)"

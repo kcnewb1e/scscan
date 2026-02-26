@@ -1,0 +1,79 @@
+rules:
+  - id: php-xxe-001
+    name: XML External Entity (XXE) via DOMDocument
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: php
+    description: >
+      DOMDocument::loadXML() or load() is called with LIBXML_NOENT or
+      LIBXML_DTDLOAD flags enabled. These flags activate XML external entity
+      processing, allowing an attacker to read local files (/etc/passwd),
+      perform SSRF, or cause denial of service via billion laughs attack.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Remove LIBXML_NOENT and LIBXML_DTDLOAD flags.
+      Call libxml_disable_entity_loader(true) before parsing (PHP < 8.0).
+      For PHP 8+, external entity loading is disabled by default.
+      Prefer a known-safe XML library or validate/sanitize XML input before parsing.
+    strings:
+      s1:
+        pattern: |-
+          (LIBXML_NOENT|LIBXML_DTDLOAD|LIBXML_DTDATTR)
+        flags: []
+      s2:
+        pattern: |-
+          (loadXML|load|loadHTML)\s*\(
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: php-xxe-002
+    name: XXE via simplexml_load_string / simplexml_load_file
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: php
+    description: >
+      simplexml_load_string() or simplexml_load_file() processes untrusted
+      XML. Without explicitly disabling entity loading, external entities
+      may be resolved and local files read.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Pass LIBXML_NOENT ^ LIBXML_NONET as options, or call
+      libxml_disable_entity_loader(true) before parsing.
+      Validate that input is expected XML before processing.
+    strings:
+      s1:
+        pattern: |-
+          simplexml_load_(string|file)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE|FILES)\s*\[|file_get_contents\s*\(|fread\s*\(
+        flags: []
+    condition: "s1"
+
+  - id: php-xxe-003
+    name: XXE via XMLReader or xml_parse Without Entity Disabling
+    severity: HIGH
+    confidence: MEDIUM
+    category: xxe
+    language: php
+    description: >
+      XMLReader or xml_parser_create is used without disabling external
+      entity resolution. These parsers can resolve SYSTEM or PUBLIC entities
+      referencing local or remote resources.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Set XMLReader::setParserProperty(XMLReader::SUBST_ENTITIES, false).
+      Use libxml_disable_entity_loader(true) before XML operations.
+    strings:
+      s1:
+        pattern: |-
+          (XMLReader::|xml_parser_create|XMLParser)
+        flags: []
+      s2:
+        pattern: |-
+          libxml_disable_entity_loader
+        flags: []
+    condition: "s1 and not s2"

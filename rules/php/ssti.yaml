@@ -1,0 +1,90 @@
+rules:
+  # SSTI rules only apply to PHP files that use a dedicated templating engine
+  # (Twig or Smarty). Native PHP output (echo, print, <?= ?>) is NOT a
+  # template injection surface. eval() with user input is Code Injection and
+  # is covered in php/injection.yaml.
+
+  - id: php-ssti-001
+    name: SSTI via Twig — User Input as Template Source
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: php
+    description: >
+      Twig's render(), renderBlock(), or createTemplate() is called with a
+      template name or string that contains user-controlled input. An attacker
+      can inject Twig expressions such as {{7*7}}, {{_self.env.getFilter(...)}}
+      to achieve Remote Code Execution through the template engine.
+      [OWASP A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never pass user input as the template name or template string.
+      Use a sandboxed Twig environment if users must supply template content.
+      Always pass user data as context variables only:
+        $twig->render('fixed.twig', ['name' => $userInput]);
+      Enable the Twig Sandbox extension when rendering partially user-supplied templates.
+    strings:
+      s1:
+        pattern: |-
+          \$twig\s*->\s*(render|renderBlock|createTemplate|parse)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[
+        flags: []
+    condition: "s1 and s2"
+
+  - id: php-ssti-002
+    name: SSTI via Smarty — User Input as Template Source
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: php
+    description: >
+      Smarty's display() or fetch() is called with a string that contains
+      user-controlled input. Smarty executes PHP code inside {php} blocks and
+      can be abused for Remote Code Execution if the template string is
+      attacker-controlled.
+      [OWASP A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Use fixed template filenames loaded from a trusted directory.
+      Never concatenate user input into the template identifier.
+      Disable {php} tags and enable Smarty's sandbox mode:
+        $smarty->disableSecurity();  // remove this
+        $smarty->enableSecurity($policy);  // use this instead
+    strings:
+      s1:
+        pattern: |-
+          \$smarty\s*->\s*(display|fetch|createTemplate)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[
+        flags: []
+    condition: "s1 and s2"
+
+  - id: php-ssti-003
+    name: SSTI via Blade/Latte — Rendering User Input as Template String
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: php
+    description: >
+      A Laravel Blade or Latte template engine call passes user-controlled input
+      as the template source string instead of as context data. Blade compiles
+      directives to PHP — injected directives can execute arbitrary PHP.
+      [OWASP A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never use Blade::render() or $latte->renderToString() with user-supplied
+      template content. Always load template files from disk:
+        Blade::render('template-name', ['var' => $input]);   // fixed template name
+        $latte->render('/templates/fixed.latte', ['var' => $input]);
+    strings:
+      s1:
+        pattern: |-
+          (Blade::render\s*\(|->renderToString\s*\(|->renderTemplate\s*\()
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_(GET|POST|REQUEST|COOKIE)\s*\[
+        flags: []
+    condition: "s1 and s2"

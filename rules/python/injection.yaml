@@ -1,0 +1,154 @@
+rules:
+  - id: py-sqli-001
+    name: SQL Injection via String Formatting
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: python
+    description: >
+      A SQL query is built using Python string formatting (% operator,
+      .format(), or f-strings) with user-controlled data inserted directly.
+      This allows SQL injection attacks.
+    remediation: >
+      Use parameterized queries: cursor.execute("SELECT ... WHERE x = %s", (val,))
+      Never interpolate variables directly into SQL strings.
+    strings:
+      s1:
+        pattern: |-
+          cursor\.(execute|executemany)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (f["'].*\{.+\}.*(?:SELECT|INSERT|UPDATE|DELETE)|["'].*(?:SELECT|INSERT|UPDATE|DELETE).*["']\s*%\s*|\.format\(.*\))
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (request\.(args|form|values|json|data|get|post))
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: py-sqli-002
+    name: Raw SQL with ORM Bypass
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: python
+    description: >
+      Django's raw() or extra() or SQLAlchemy's text() is used with
+      string interpolation, bypassing ORM parameterization protections.
+    remediation: >
+      Pass parameters as the second argument: Model.objects.raw("... %s", [val])
+      or use SQLAlchemy bindparams.
+    strings:
+      s1:
+        pattern: |-
+          \.(raw|extra|from_statement)\s*\(\s*f["']
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          text\s*\(\s*f["']
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: py-cmdi-001
+    name: Command Injection via os.system / subprocess with shell=True
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: python
+    description: >
+      User-controlled data is passed to os.system(), os.popen(), or
+      subprocess functions with shell=True. This allows shell metacharacter
+      injection and arbitrary OS command execution.
+    remediation: >
+      Use subprocess.run() with shell=False and pass arguments as a list:
+      subprocess.run(["cmd", arg], shell=False).
+      Validate input against a strict whitelist before any shell use.
+    strings:
+      s1:
+        pattern: |-
+          (os\.system|os\.popen|commands\.getoutput)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          subprocess\.(run|call|check_output|Popen)\s*\([^)]*shell\s*=\s*True
+        flags: []
+      s3:
+        pattern: |-
+          (request\.(args|form|values|json|get|data)|input\()
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: py-deserial-001
+    name: Insecure Deserialization via pickle
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: python
+    description: >
+      pickle.loads() or pickle.load() is called with data that may originate
+      from user input or an untrusted network source. Pickle deserialization
+      executes arbitrary Python bytecode and leads directly to RCE.
+    remediation: >
+      Never deserialize pickle data from untrusted sources.
+      Use JSON or msgpack for inter-service data exchange.
+      If pickle is needed internally, sign the payload with HMAC first.
+    strings:
+      s1:
+        pattern: |-
+          pickle\.(loads?|Unpickler)
+        flags: []
+      s2:
+        pattern: |-
+          (request\.|socket\.|recv\(|read\()
+        flags: []
+    condition: "s1"
+
+  - id: py-ssrf-001
+    name: Server-Side Request Forgery (SSRF)
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: python
+    description: >
+      A URL constructed from user input is fetched using requests, urllib,
+      or httpx. An attacker can cause the server to make requests to internal
+      services, cloud metadata endpoints (169.254.169.254), or arbitrary hosts.
+    remediation: >
+      Validate URLs against an allowlist of permitted hosts/schemes before
+      fetching. Block private IP ranges using ipaddress.ip_address().
+    strings:
+      s1:
+        pattern: |-
+          (requests\.(get|post|put|head|request)|urllib\.request\.urlopen|httpx\.(get|post))\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (request\.(args|form|values|json|get)\s*[\[\(]|f["'][^"']*\{)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: py-xss-flask-001
+    name: XSS via Flask render_template_string with User Input
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: python
+    description: >
+      render_template_string() is called with user-controlled data injected
+      into the template string. This enables both XSS and Server-Side Template
+      Injection (SSTI), which can lead to RCE via Jinja2 template execution.
+    remediation: >
+      Never call render_template_string() with user input embedded in the
+      template. Use render_template() with a static template file and pass
+      user data as context variables only.
+    strings:
+      s1:
+        pattern: |-
+          render_template_string\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (request\.|f["'].*\{)
+        flags: []
+    condition: "s1"

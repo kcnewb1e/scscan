@@ -1,0 +1,145 @@
+rules:
+  - id: gen-log-001
+    name: Sensitive Data Logged — Password / Secret in Log Statement
+    severity: HIGH
+    confidence: HIGH
+    category: information_disclosure
+    language: generic
+    description: >
+      A password, secret key, API token, or credit card number is passed to a
+      logging function. Log files are often stored long-term, replicated to
+      log aggregators, and accessible to operations staff — widening the exposure
+      of sensitive credentials well beyond the application process.
+      [OWASP A09:2021 – Security Logging and Monitoring Failures | WSTG-INPV-15]
+    remediation: >
+      Never log sensitive values. Log only non-sensitive identifiers (user ID,
+      request ID, timestamp). Redact sensitive fields before logging:
+        logger.info("auth", user_id=user.id)   # not user.password
+      Use structured logging with field-level masking if your log aggregator
+      supports it. Add linting rules to reject log statements containing
+      known-sensitive field names.
+    strings:
+      s1:
+        pattern: |-
+          (logger\.|log\.|console\.(log|error|warn)|print\(|printf|System\.out|logging\.(info|debug|warning|error))
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (password|passwd|secret|api_key|apikey|token|credit_card|ssn|private_key|auth_token)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-log-002
+    name: Log Injection — User Input Written to Log Without Sanitization
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: injection
+    language: generic
+    description: >
+      User-supplied input is written directly to a log file without stripping
+      newline characters (\n, \r). An attacker can inject fake log entries,
+      forge audit trails, or poison log parsers by including newlines followed
+      by crafted log messages.
+      [OWASP A09:2021 – Security Logging | WSTG-INPV-18]
+    remediation: >
+      Sanitize user input before logging — strip or replace CR/LF characters:
+        safe_val = user_input.replace('\n', '\\n').replace('\r', '\\r')
+        logger.info("User action: %s", safe_val)
+      Use parameterized logging (never string format with % or f-strings when
+      the format string itself could be user-controlled).
+    strings:
+      s1:
+        pattern: |-
+          (logger\.|log\.|console\.(log|error|warn)|logging\.(info|debug|warning))
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (params\[|request\.(args|GET|POST|form)|req\.(body|query|params)|getParameter|@params|\$_GET|\$_POST|\$_REQUEST)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-log-003
+    name: Missing Security Event Logging — Authentication Failure Not Logged
+    severity: MEDIUM
+    confidence: LOW
+    category: misconfiguration
+    language: generic
+    description: >
+      An authentication or authorization failure path does not appear to log
+      the event. Missing audit logs for failed logins, permission denials, and
+      account lockouts prevents detection of brute-force, credential stuffing,
+      and privilege escalation attacks.
+      [OWASP A09:2021 – Security Logging and Monitoring Failures | WSTG-SESS-03]
+    remediation: >
+      Log all security events with sufficient context (timestamp, user ID, IP,
+      action, result):
+        logger.warning("auth_failure", user=email, ip=request.remote_addr, reason="bad_password")
+      Include both successful and failed authentication events.
+      Forward security logs to a SIEM or alerting system with anomaly detection.
+    strings:
+      s1:
+        pattern: |-
+          (invalid\s+password|authentication\s+fail|unauthorized|access\s+denied|login\s+fail)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (logger\.|log\.|console\.(log|warn|error)|logging\.(warning|error))
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: gen-log-004
+    name: Stack Trace / Exception Detail Exposed to User
+    severity: MEDIUM
+    confidence: HIGH
+    category: information_disclosure
+    language: generic
+    description: >
+      A full exception stack trace or internal error message is returned in the
+      HTTP response body or rendered in the UI. Stack traces reveal file paths,
+      class names, library versions, and internal logic that help attackers
+      plan further attacks.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-11]
+    remediation: >
+      Configure your framework to return generic error pages in production:
+        - Django: DEBUG = False; configure 500.html template
+        - Express: use a generic error handler that does NOT forward err.stack
+        - Rails: config.consider_all_requests_local = false
+        - Spring Boot: server.error.include-stacktrace=never
+      Log the full stack trace server-side only.
+    strings:
+      s1:
+        pattern: |-
+          (e\.getMessage\(\)|e\.printStackTrace\(\)|traceback\.format_exc\(\)|rescue\s*=>\s*e.*e\.message|err\.stack)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (render|response\.send|res\.json|echo|print\(|return\s+JsonResponse|render_template)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-log-005
+    name: Verbose Error Message Reveals Internal Path or Config
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: information_disclosure
+    language: generic
+    description: >
+      An error message returned to the user includes a file system path, database
+      connection string, server hostname, or other internal configuration details.
+      This aids attackers in targeting specific technologies and file locations.
+      [OWASP A05:2021 – Security Misconfiguration | WSTG-CONF-11]
+    remediation: >
+      Return only generic messages to users:
+        "An internal error occurred. Please try again later."
+      Log detailed diagnostics server-side with a correlation ID that support
+      staff can use to look up the full error without exposing it to the user.
+    strings:
+      s1:
+        pattern: |-
+          (\/var\/www|\/home\/\w+|C:\\\\inetpub|C:\\\\Users|mysql:\/\/|postgresql:\/\/|mongodb:\/\/|sqlite:\/\/)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (render|response\.(send|write)|echo|print\(|res\.json|HttpResponse|response\.body)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

@@ -1,0 +1,68 @@
+rules:
+  - id: py-crypto-001
+    name: Use of MD5 or SHA1 for Security-Sensitive Purpose
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: python
+    description: >
+      hashlib.md5() or hashlib.sha1() is used near password, token, or
+      secret-related variables. MD5/SHA1 are broken for security purposes
+      and should not be used for password hashing or integrity verification.
+    remediation: >
+      For passwords: use bcrypt, argon2-cffi, or hashlib.scrypt().
+      For integrity: use hashlib.sha256() or better.
+      For HMAC: use hmac.new(key, msg, hashlib.sha256).
+    strings:
+      s1:
+        pattern: |-
+          hashlib\.(md5|sha1)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (password|passwd|secret|token|auth)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: py-crypto-002
+    name: Weak Random — random Module for Security Purpose
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: python
+    description: >
+      The random module (random.random(), random.randint(), random.choice())
+      is used for generating security-sensitive values. This PRNG is predictable.
+    remediation: >
+      Use the secrets module: secrets.token_hex(32), secrets.token_bytes(32),
+      secrets.choice(), or os.urandom() for cryptographic randomness.
+    strings:
+      s1:
+        pattern: |-
+          \brandom\.(random|randint|choice|shuffle|sample|randrange|getrandbits)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (token|key|secret|password|nonce|csrf|session|otp)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: py-hardcoded-secret-001
+    name: Hard-coded Secret or Password in Source
+    severity: HIGH
+    confidence: MEDIUM
+    category: secrets
+    language: python
+    description: >
+      A variable named after a sensitive credential is assigned a string
+      literal directly in source code. If the repository is public or
+      the code is leaked, the credential is immediately compromised.
+    remediation: >
+      Load secrets from environment variables (os.environ) or a secrets
+      manager (Vault, AWS Secrets Manager, etc.). Never commit credentials.
+    strings:
+      s1:
+        pattern: |-
+          (?:password|passwd|secret|api_key|apikey|token|auth_token|access_token)\s*=\s*["'][^"']{6,}["']
+        flags: [IGNORECASE]
+    condition: "s1"

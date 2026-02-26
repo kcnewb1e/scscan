@@ -1,0 +1,83 @@
+rules:
+  - id: java-xxe-001
+    name: XXE via DocumentBuilderFactory Without Disabling Entities
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: java
+    description: >
+      DocumentBuilderFactory is used without setting FEATURE_SECURE_PROCESSING
+      or disabling DOCTYPE declarations. Java XML parsers resolve external entities
+      by default, enabling file read, SSRF, and DoS via XXE.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Disable external entity resolution:
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        dbf.setXIncludeAware(false);
+        dbf.setExpandEntityReferences(false);
+    strings:
+      s1:
+        pattern: |-
+          DocumentBuilderFactory\.newInstance\s*\(\s*\)
+        flags: []
+      s2:
+        pattern: |-
+          (setFeature|setXIncludeAware|setExpandEntityReferences|disallow-doctype-decl)
+        flags: []
+    condition: "s1 and not s2"
+
+  - id: java-xxe-002
+    name: XXE via SAXParserFactory Without Security Features
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: java
+    description: >
+      SAXParserFactory is instantiated without disabling external entity resolution.
+      SAX parsers can process DOCTYPE declarations and resolve SYSTEM entities
+      from remote or local URIs.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Set security features before creating the parser:
+        SAXParserFactory spf = SAXParserFactory.newInstance();
+        spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+    strings:
+      s1:
+        pattern: |-
+          SAXParserFactory\.newInstance\s*\(\s*\)
+        flags: []
+      s2:
+        pattern: |-
+          setFeature\s*\(\s*["']http://apache\.org/xml/features/disallow-doctype-decl["']
+        flags: []
+    condition: "s1 and not s2"
+
+  - id: java-xxe-003
+    name: XXE via XMLInputFactory (StAX Parser)
+    severity: CRITICAL
+    confidence: HIGH
+    category: xxe
+    language: java
+    description: >
+      XMLInputFactory is created without setting IS_SUPPORTING_EXTERNAL_ENTITIES
+      to false. StAX parsers also resolve external entities by default.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-07]
+    remediation: >
+      Disable external entities:
+        XMLInputFactory xif = XMLInputFactory.newInstance();
+        xif.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        xif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+    strings:
+      s1:
+        pattern: |-
+          XMLInputFactory\.newInstance\s*\(\s*\)
+        flags: []
+      s2:
+        pattern: |-
+          IS_SUPPORTING_EXTERNAL_ENTITIES\s*,\s*false|SUPPORT_DTD\s*,\s*false
+        flags: []
+    condition: "s1 and not s2"

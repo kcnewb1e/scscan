@@ -1,0 +1,105 @@
+rules:
+  - id: gen-crypto-001
+    name: Use of Weak Hash Algorithm (MD5 / SHA1)
+    severity: MEDIUM
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      MD5 or SHA1 is used. Both algorithms are cryptographically broken —
+      MD5 for collision and preimage attacks, SHA1 for collision attacks
+      (SHAttered, 2017). Neither should be used for security purposes.
+    remediation: >
+      Replace with SHA-256 or SHA-3 for integrity/fingerprinting.
+      For password storage, use bcrypt/scrypt/Argon2.
+      For HMAC, use HMAC-SHA256.
+    strings:
+      s1:
+        pattern: |-
+          \b(MD5|SHA1|SHA-1)\b
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (hash|digest|checksum|sign|verify|password|passwd)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-crypto-002
+    name: Weak SSL/TLS Protocol Version Allowed
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      SSLv2, SSLv3, TLSv1.0, or TLSv1.1 is explicitly enabled or specified.
+      These protocol versions have known, exploitable vulnerabilities
+      (POODLE, BEAST, DROWN) and are deprecated by major browsers and RFCs.
+    remediation: >
+      Require TLS 1.2 as minimum, prefer TLS 1.3.
+      Set minimum protocol version in server configuration, not in code.
+    strings:
+      s1:
+        pattern: |-
+          (SSLv2|SSLv3|TLSv1\.0|TLSv1\.1|TLS_1_0|TLS_1_1|PROTOCOL_SSLv|PROTOCOL_TLSv1[^._])
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-crypto-003
+    name: Hard-coded Cryptographic Salt
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: generic
+    description: >
+      A salt value for hashing is hard-coded as a string literal.
+      A fixed salt defeats the purpose of salting — all users with the
+      same password will have the same hash, enabling precomputed attacks.
+    remediation: >
+      Generate a unique random salt per password using a CSPRNG.
+      Store the salt alongside the hash (bcrypt/argon2 handle this automatically).
+    strings:
+      s1:
+        pattern: |-
+          \bsalt\s*[=:]\s*["'][^"']{4,}["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-crypto-004
+    name: ECB Mode Cipher Usage
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      AES-ECB or another block cipher in ECB mode is used. ECB mode is
+      deterministic — identical plaintext blocks produce identical ciphertext
+      blocks — leaking patterns in encrypted data (see ECB penguin demo).
+    remediation: >
+      Use AES-GCM (authenticated encryption) or at minimum AES-CBC with
+      a random IV. Prefer AES-256-GCM for confidentiality + integrity.
+    strings:
+      s1:
+        pattern: |-
+          (AES/ECB|AES-ECB|MODE_ECB|Cipher\.ECB|"ECB")
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-crypto-005
+    name: Insecure Default SSL Context (Certificate Verification Disabled)
+    severity: CRITICAL
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      SSL certificate verification is explicitly disabled. This allows
+      man-in-the-middle attacks where any certificate, including self-signed
+      or attacker-generated ones, is accepted without verification.
+    remediation: >
+      Never set verify=False or ssl_verify=False in production.
+      If using self-signed certs internally, provide the CA bundle explicitly.
+    strings:
+      s1:
+        pattern: |-
+          (verify\s*=\s*False|ssl_verify\s*=\s*False|check_hostname\s*=\s*False|CERT_NONE|verify_ssl\s*=\s*False)
+        flags: [IGNORECASE]
+    condition: "s1"

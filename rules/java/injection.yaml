@@ -1,0 +1,139 @@
+rules:
+  - id: java-sqli-001
+    name: SQL Injection via Statement (Not PreparedStatement)
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      java.sql.Statement.executeQuery() or execute() is used with a SQL string
+      built by string concatenation. An attacker who controls any concatenated
+      value can inject SQL to read, modify, or delete database data.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-05]
+    remediation: >
+      Replace Statement with PreparedStatement:
+        PreparedStatement ps = conn.prepareStatement("SELECT ... WHERE id = ?");
+        ps.setInt(1, userId);
+        ResultSet rs = ps.executeQuery();
+      Never concatenate user input into SQL strings.
+    strings:
+      s1:
+        pattern: |-
+          (stmt|statement)\.execute(Query|Update|Batch)?\s*\(\s*"
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          ["']\s*\+\s*(request\.|param|query|input|user)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (Statement\s+stmt|Statement\s+statement)\s*=\s*conn\.createStatement
+        flags: []
+    condition: "s3 and s2"
+
+  - id: java-sqli-002
+    name: SQL Injection via String.format or Concatenation in Query
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      A SQL query string is assembled using String.format() or + concatenation
+      with user-supplied parameters. This produces an injectable query string
+      regardless of which JDBC method executes it.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-05]
+    remediation: >
+      Use PreparedStatement with ? placeholders and setXxx() methods.
+      For JPA/Hibernate: use named parameters (:name) via setParameter().
+    strings:
+      s1:
+        pattern: |-
+          String\s+(?:sql|query|hql)\s*=\s*["'](?:SELECT|INSERT|UPDATE|DELETE)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (String\.format\s*\(\s*sql|sql\s*\+\s*|query\s*\+=)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: java-cmdi-001
+    name: Command Injection via Runtime.exec or ProcessBuilder
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      Runtime.exec() or ProcessBuilder is invoked with a command string that
+      includes user-controlled input. Shell metacharacters (;, &&, |, $()) allow
+      injection of arbitrary OS commands.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-12]
+    remediation: >
+      Pass commands as a String[] array (no shell expansion):
+        new ProcessBuilder("ping", "-c", "1", host).start()
+      Validate input strictly against an allowlist of safe characters (alphanumeric, hyphen).
+      Avoid Runtime.exec(String) — use the String[] overload.
+    strings:
+      s1:
+        pattern: |-
+          (Runtime\.getRuntime\(\)\.exec|new ProcessBuilder)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (request\.(getParameter|getAttribute)|params\.|input\.)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: java-ldapi-001
+    name: LDAP Injection via User-Controlled Filter
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      An LDAP search filter is constructed by string concatenation with user
+      input. LDAP metacharacters (*, (, ), \, NUL) allow attackers to bypass
+      authentication, enumerate directory entries, or extract attributes.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-06]
+    remediation: >
+      Escape user input using OWASP's ESAPI encodeForLDAP() or manually escape
+      LDAP special characters: ( ) * \ / NUL.
+      Use parameterized LDAP queries where the library supports them.
+    strings:
+      s1:
+        pattern: |-
+          (DirContext|InitialDirContext|LdapContext)\s*\w+\s*=
+        flags: []
+      s2:
+        pattern: |-
+          (search|SearchControls|NamingEnumeration)\s*\w
+        flags: []
+      s3:
+        pattern: |-
+          ["']\s*\+\s*(request\.|param|username|user|filter)
+        flags: [IGNORECASE]
+    condition: "s1 and s3"
+
+  - id: java-xpath-001
+    name: XPath Injection via String Concatenation
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      An XPath expression is built by concatenating user input. An attacker
+      can manipulate the XPath query to bypass authentication or extract
+      arbitrary data from the XML document.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-09]
+    remediation: >
+      Use a parameterized XPath library (javax.xml.xpath with XPath variables)
+      or ESAPI's encodeForXPath() to escape special characters.
+    strings:
+      s1:
+        pattern: |-
+          (xpath\.evaluate|xPath\.compile|xpath\.selectNodes)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          ["']\s*\+\s*(request\.|param|user|input|username)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

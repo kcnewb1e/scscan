@@ -1,0 +1,108 @@
+rules:
+  - id: php-ac-001
+    name: Insecure Direct Object Reference (IDOR) — Unvalidated User ID in Query
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: php
+    description: >
+      A database query uses a user-supplied identifier (id, user_id, order_id, etc.)
+      from $_GET or $_POST without verifying that the requesting user owns that resource.
+      An attacker can enumerate IDs to access other users' data.
+      [OWASP Top 10 A01:2021 – Broken Access Control | OWASP API1:2023 – BOLA | WSTG-ATHZ-04]
+    remediation: >
+      Always add a user ownership check:
+        WHERE id = ? AND user_id = $_SESSION['user_id']
+      Verify the returned record belongs to the authenticated user before returning it.
+    strings:
+      s1:
+        pattern: |-
+          \$_(GET|POST|REQUEST)\s*\[\s*['"](?:id|user_id|order_id|account_id|record_id|doc_id)['"]\s*\]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (SELECT|UPDATE|DELETE)\s+.+\s+WHERE\s+id\s*=
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          \$_SESSION\s*\[\s*['"](?:user_id|uid|user)['"]\s*\]
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and not s3"
+
+  - id: php-ac-002
+    name: Missing Authorization Check Before Sensitive Action
+    severity: HIGH
+    confidence: LOW
+    category: access_control
+    language: php
+    description: >
+      A file contains admin or privileged operations but no role or permission check
+      is found. An unauthenticated or low-privilege user may reach this code path.
+      [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Add role verification at the top of every admin page or privileged function:
+        if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') { die('Forbidden'); }
+      Consider using a centralized access control middleware.
+    strings:
+      s1:
+        pattern: |-
+          (admin|delete_user|ban_user|update_role|grant_permission|reset_all)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \$_SESSION\s*\[\s*['"](?:role|is_admin|admin|permission)['"]\s*\]
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: php-ac-003
+    name: Open Redirect via header(Location)
+    severity: MEDIUM
+    confidence: HIGH
+    category: access_control
+    language: php
+    description: >
+      header('Location: ...') is called with a URL derived from user input without
+      validating that the destination is a trusted domain. Attackers use open redirects
+      for phishing (sending victims to a lookalike site) and OAuth token theft.
+      [OWASP Top 10 A01:2021 | WSTG-CLNT-04]
+    remediation: >
+      Validate the redirect target against an allowlist of permitted URLs or paths.
+      For internal redirects, accept only relative paths (starting with /).
+      Reject any URL containing :// or starting with an external domain.
+    strings:
+      s1:
+        pattern: |-
+          header\s*\(\s*['"]Location:\s*['"]?\s*\.\s*\$
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          header\s*\(\s*["']Location:\s*["']\s*\.\s*\$_(GET|POST|REQUEST|COOKIE)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          \$(?:redirect|url|next|return_url|goto)\s*=\s*\$_(GET|POST|REQUEST)
+        flags: [IGNORECASE]
+    condition: "s1 or s2 or s3"
+
+  - id: php-ac-004
+    name: Mass Assignment — Bulk-Updating User Attributes from Input
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: php
+    description: >
+      All POST fields or a raw superglobal array are passed directly to a
+      database update or model constructor. An attacker can inject extra fields
+      (e.g. role=admin, is_verified=1) to escalate privileges.
+      [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-01]
+    remediation: >
+      Explicitly list allowed fields for update:
+        $allowed = ['name', 'email']; // never 'role', 'is_admin'
+        $data = array_intersect_key($_POST, array_flip($allowed));
+      Never pass $_POST or $_REQUEST directly to UPDATE or model fill.
+    strings:
+      s1:
+        pattern: |-
+          (UPDATE\s+\w+\s+SET\s+|->fill\s*\(|->update\s*\()\s*\$_POST
+        flags: [IGNORECASE]
+    condition: "s1"

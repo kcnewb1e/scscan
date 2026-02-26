@@ -1,0 +1,86 @@
+rules:
+  - id: js-proto-001
+    name: Prototype Pollution via Recursive Merge / Object.assign with User Input
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: javascript
+    description: >
+      A deep merge or Object.assign-like operation is applied to user-controlled
+      data without blocking __proto__, constructor, or prototype keys.
+      An attacker can set Object.prototype properties, affecting every object
+      in the runtime and potentially achieving RCE (e.g. via polluted NODE_PATH,
+      ejs opts, or express settings).
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-01]
+    remediation: >
+      Before merging user data, sanitize keys:
+        const safeKey = (k) => !['__proto__','prototype','constructor'].includes(k);
+      Use Object.create(null) for user-data containers.
+      Use the lodash library version >= 4.17.21 (patched).
+      Use JSON.parse(JSON.stringify(data)) to strip prototype references.
+    strings:
+      s1:
+        pattern: |-
+          (merge|extend|deepMerge|assign|deepCopy|cloneDeep|defaults)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (req\.(body|query|params)|JSON\.parse\s*\(req\.)
+        flags: []
+      s3:
+        pattern: |-
+          (__proto__|prototype|constructor)
+        flags: []
+    condition: "s1 and s2 and not s3"
+
+  - id: js-proto-002
+    name: Prototype Pollution via Bracket Notation with Dynamic Key
+    severity: HIGH
+    confidence: MEDIUM
+    category: injection
+    language: javascript
+    description: >
+      Object properties are set using dynamic keys derived from user input
+      with bracket notation (obj[key] = value). If key is "__proto__",
+      this sets properties on the Object prototype itself.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-01]
+    remediation: >
+      Validate dynamic keys against an explicit allowlist before assignment.
+      Use Object.hasOwn() or hasOwnProperty() checks.
+      Block prototype-traversal keys: if (['__proto__','constructor','prototype'].includes(key)) return;
+    strings:
+      s1:
+        pattern: |-
+          \w+\s*\[\s*(?:key|prop|field|attr|name|k)\s*\]\s*=
+        flags: []
+      s2:
+        pattern: |-
+          (req\.(body|query|params)|Object\.keys\(req\.)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: js-proto-003
+    name: Prototype Pollution via qs / querystring Parsing (Arrays)
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: injection
+    language: javascript
+    description: >
+      The qs or querystring library is used to parse URL query parameters
+      that may contain prototype-polluting payloads like ?__proto__[admin]=true.
+      Older versions of qs (< 6.10.3) are vulnerable.
+      [OWASP Top 10 A03:2021 – Injection]
+    remediation: >
+      Update qs to >= 6.10.3.
+      Pass { allowPrototypes: false } option to qs.parse().
+      Check npm audit for dependency vulnerabilities.
+    strings:
+      s1:
+        pattern: |-
+          (qs\.parse|querystring\.parse)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          allowPrototypes\s*:\s*false
+        flags: []
+    condition: "s1 and not s2"

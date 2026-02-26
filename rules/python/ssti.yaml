@@ -1,0 +1,78 @@
+rules:
+  - id: py-ssti-001
+    name: SSTI via Jinja2 Template(user_input)
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: python
+    description: >
+      A Jinja2 Template object is instantiated directly with a user-controlled
+      string. Jinja2 templates can execute Python expressions — an attacker
+      injecting {{ ''.__class__.__mro__[1].__subclasses__() }} can enumerate
+      classes and ultimately achieve Remote Code Execution.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never construct a Template from user input.
+      Use render_template() with a static file and pass user data as context variables.
+      If sandboxing is needed, use Jinja2's SandboxedEnvironment — but note it
+      does not guarantee full safety against determined attackers.
+    strings:
+      s1:
+        pattern: |-
+          Template\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (request\.(args|form|values|json|data|get)\s*[\[\(]|f["'][^"']*\{.*\})
+        flags: []
+    condition: "s1 and s2"
+
+  - id: py-ssti-002
+    name: SSTI via render_template_string with Format / Concatenation
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: python
+    description: >
+      render_template_string() is called with a template built by string
+      concatenation or .format() with user input. This allows injection of
+      Jinja2 expressions into the template string itself.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Use render_template() with a pre-written template file.
+      Pass user data only as named variables in the context dict, never in the template string.
+    strings:
+      s1:
+        pattern: |-
+          render_template_string\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (request\.|f["']|\.format\()
+        flags: []
+    condition: "s1 and s2"
+
+  - id: py-ssti-003
+    name: SSTI via Mako or Chameleon Template Rendering
+    severity: CRITICAL
+    confidence: MEDIUM
+    category: ssti
+    language: python
+    description: >
+      Mako's Template() or Chameleon's PageTemplate() is instantiated with
+      user-controlled content. Mako allows arbitrary Python in <%! %> blocks;
+      a successful injection achieves full code execution.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never render user input as template source code.
+      Use safe templating APIs that accept data variables, not raw template strings.
+    strings:
+      s1:
+        pattern: |-
+          (mako\.template\.Template|from mako|PageTemplate)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (request\.|input\()
+        flags: []
+    condition: "s1 and s2"

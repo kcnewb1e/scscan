@@ -1,0 +1,63 @@
+rules:
+  - id: js-crypto-001
+    name: Use of Math.random() for Security Purpose
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: javascript
+    description: >
+      Math.random() is not a cryptographically secure random number generator.
+      Its output can be predicted by an attacker, compromising any token,
+      session ID, or nonce derived from it.
+    remediation: >
+      Use crypto.randomBytes(32) (Node.js) or window.crypto.getRandomValues()
+      (browser) for security-sensitive random values.
+    strings:
+      s1:
+        pattern: |-
+          Math\.random\s*\(\s*\)
+        flags: []
+      s2:
+        pattern: |-
+          (token|session|nonce|key|secret|password|csrf|otp)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: js-crypto-002
+    name: Weak Hash Algorithm in Node.js crypto Module
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: javascript
+    description: >
+      createHash('md5') or createHash('sha1') is used with Node.js crypto.
+      MD5 and SHA1 are broken for security applications.
+    remediation: >
+      Use createHash('sha256') or createHash('sha3-256') for digests.
+      For passwords, use bcrypt, scrypt, or argon2 npm packages.
+    strings:
+      s1:
+        pattern: |-
+          createHash\s*\(\s*["'](?:md5|sha1)["']\s*\)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: js-crypto-003
+    name: Hard-coded JWT Secret
+    severity: CRITICAL
+    confidence: HIGH
+    category: cryptography
+    language: javascript
+    description: >
+      A JWT signing secret is hard-coded as a string literal. Anyone with
+      access to the source code can forge arbitrary JWT tokens, bypassing
+      all authentication controls.
+    remediation: >
+      Load the JWT secret from an environment variable: process.env.JWT_SECRET.
+      Use a minimum 256-bit random secret. Rotate immediately if exposed.
+    strings:
+      s1:
+        pattern: |-
+          (jwt\.sign|sign)\s*\([^)]+,\s*["'][A-Za-z0-9+/=_\-]{8,}["']
+        flags: []
+    condition: "s1"

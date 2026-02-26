@@ -1,0 +1,90 @@
+rules:
+  - id: gen-ssti-001
+    name: SSTI — User Input Passed as Template Source String
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: generic
+    description: >
+      User-supplied data is passed directly as the template source string to a
+      template engine (Jinja2, Nunjucks, Handlebars, Pebble, Freemarker, etc.)
+      rather than as template data/context. An attacker can inject template syntax
+      (e.g. {{7*7}}, ${7*7}) to execute arbitrary code on the server.
+      This rule targets non-PHP templating runtimes. PHP-specific engines
+      (Twig, Smarty) are covered by rules in php/ssti.yaml.
+      [OWASP A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      NEVER use user input as the template source. Load templates from disk:
+        # Wrong:
+        Template(request.args['tmpl']).render()
+        env.from_string(request.body).render()
+        # Right:
+        template = env.get_template('welcome.html')
+        template.render(name=request.args['name'])
+      If dynamic templates are required, use a sandboxed evaluation environment
+      with an explicit allowlist of safe constructs.
+    strings:
+      s1:
+        pattern: |-
+          (Template\s*\(\s*(request|params|user_input|input|body|getParameter)|from_string\s*\(\s*(request|params|user_input|input|req\.|c\.|r\.)|\.render\s*\(\s*(request|params|user_input|req\.|r\.))
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (import\s+.*\bJinja2\b|from\s+jinja2|require\s*\(['"](nunjucks|handlebars|mustache|ejs|pug|dot|eta|liquidjs)['"]|nunjucks\.|Handlebars\.|Mustache\.|ejs\.render|consolidate\.|pebble|freemarker|velocity|thymeleaf)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-ssti-002
+    name: SSTI — Jinja2/Nunjucks Template Delimiter in User-Controlled String
+    severity: HIGH
+    confidence: MEDIUM
+    category: ssti
+    language: generic
+    description: >
+      A string containing a Jinja2/Nunjucks/Handlebars template expression
+      delimiter ({{ }}) is constructed from user input. If this string is later
+      rendered through a template engine, the user-supplied expression will be
+      evaluated server-side.
+      Note: This rule does NOT flag native PHP (which uses <?php echo ?>),
+      native Ruby interpolation (#{}) or JavaScript template literals (${}).
+      [OWASP A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never concatenate user input into a string that is passed to a template
+      engine's render/from_string call. Pass user data only through the template
+      context map so it is treated as data, not as template syntax.
+    strings:
+      s1:
+        pattern: |-
+          \{\{.*?(request\.|params\[|user_input|req\.|r\.Form|c\.Query|getParameter)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: gen-ssti-003
+    name: SSTI — Dynamic Template Loading from User-Controlled Path
+    severity: HIGH
+    confidence: MEDIUM
+    category: ssti
+    language: generic
+    description: >
+      A template engine's load/parse call uses a file path or template name
+      derived from user input. An attacker can inject path traversal sequences
+      to load arbitrary template files, or supply a template name that executes
+      privileged template expressions.
+      This rule specifically targets template engine APIs (get_template,
+      ParseFiles, .parse()) and does NOT match PHP's include/require
+      (which are covered by php/injection.yaml LFI rules).
+      [OWASP A03:2021 – Injection | WSTG-INPV-18 | WSTG-INPV-01]
+    remediation: >
+      Use a template name allowlist. Never construct template paths from user
+      input. Canonicalize and validate the path against a known safe template
+      directory before loading.
+    strings:
+      s1:
+        pattern: |-
+          (env\.get_template|loader\.load|template\.ParseFiles|template\.ParseGlob|\.parse\s*\(\s*(req\.|r\.|request\.|c\.))
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (request\.|req\.|params\[|r\.FormValue|c\.Query|c\.Param|getParameter|user_input|\.GET\[|\.POST\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

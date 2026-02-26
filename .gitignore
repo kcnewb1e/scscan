@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+venv/
+.venv/
+env/
+.env
+
+# Output reports (generated at runtime)
+scscan_*.html
+scscan_*.pdf
+scscan_*.xlsx
+
+# AI cache
+/tmp/scscan_cache.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp

@@ -1,0 +1,220 @@
+rules:
+  - id: gen-api-001
+    name: BOLA / IDOR — Object ID from Request Without Ownership Check
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      An object identifier (id, uuid, user_id, account_id) is read directly from
+      the request path, query string, or body and used in a data access operation
+      without verifying that the authenticated user owns that object.
+      Broken Object Level Authorization is the #1 API risk.
+      [OWASP API1:2023 – BOLA/IDOR | WSTG-ATHZ-04]
+    remediation: >
+      After fetching the object, assert ownership:
+        if obj.owner_id != current_user.id:
+            raise PermissionDenied
+      Use row-level security or scope queries to the authenticated user:
+        Record.where(id: params[:id], user_id: current_user.id)
+    strings:
+      s1:
+        pattern: |-
+          (params\[|request\.|req\.|r\.Form|c\.Param|@params)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (\.find\(|\.findById\(|WHERE\s+id\s*=|GET.*\/\{id\}|\.get\(id\))
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-api-002
+    name: Missing Rate Limiting / Brute-Force Protection
+    severity: MEDIUM
+    confidence: LOW
+    category: access_control
+    language: generic
+    description: >
+      A login, password-reset, or OTP endpoint has no apparent rate limiting or
+      account lockout mechanism. Attackers can perform credential stuffing or
+      brute-force attacks against the endpoint.
+      [OWASP API4:2023 – Unrestricted Resource Consumption | WSTG-SESS-03]
+    remediation: >
+      Implement rate limiting per IP and per user account:
+        - Flask-Limiter: @limiter.limit("5 per minute")
+        - Express: express-rate-limit middleware
+        - Spring: bucket4j or resilience4j
+      Add exponential back-off or CAPTCHA after 5 failed attempts.
+      Return 429 Too Many Requests.
+    strings:
+      s1:
+        pattern: |-
+          (login|signin|password_reset|forgot_password|verify_otp|authenticate)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (POST|router\.post|@app\.route|@PostMapping|app\.post)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-api-003
+    name: Excessive Data Exposure — Serializing Full Model to API Response
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      An ORM model or database row is serialized and returned directly in an API
+      response without filtering sensitive fields (password_hash, ssn, credit_card,
+      api_key). Clients receive more data than they need, violating least privilege.
+      [OWASP API3:2023 – Broken Object Property Level Authorization | WSTG-ATHZ-01]
+    remediation: >
+      Use serializer classes that explicitly allowlist output fields:
+        - Rails: ActiveModel::Serializer with only: [:id, :name, :email]
+        - Django REST: explicit fields in serializer Meta
+        - Express: pick only the required keys before res.json()
+      Never return raw .to_json() / JSON.stringify(fullModel).
+    strings:
+      s1:
+        pattern: |-
+          (\.to_json\(\)|JSON\.stringify\(|serialize\(|jsonify\()
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (password|password_hash|ssn|credit_card|api_key|secret|token)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-api-004
+    name: Mass Assignment — Binding Request Body Directly to Model
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      The entire request body or parameter hash is passed directly to a model
+      constructor or update method without an explicit allowlist. An attacker can
+      inject fields like role=admin, is_admin=true, or balance=999999.
+      [OWASP API6:2023 – Unrestricted Access to Sensitive Business Flows | WSTG-ATHZ-04]
+    remediation: >
+      Allowlist permitted attributes explicitly:
+        - Rails: params.require(:user).permit(:name, :email)
+        - Django: use explicit form fields or serializer fields
+        - Express: pick only allowed keys with lodash _.pick()
+      Never use permit! or spread the full request body into ORM.
+    strings:
+      s1:
+        pattern: |-
+          (\.create\(params|\.update\(params|\.new\(params|update_attributes\(params)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (permit!|\.assign_attributes\(request\.|Object\.assign\(model,\s*req\.body)
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: gen-api-005
+    name: Broken Function Level Authorization — Admin Endpoint Exposure
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: generic
+    description: >
+      An administrative or privileged endpoint (admin, superuser, internal, management)
+      appears to lack role-based access control checks before the sensitive operation.
+      Regular users may be able to access admin functions by guessing the URL.
+      [OWASP API5:2023 – Broken Function Level Authorization | WSTG-ATHZ-02]
+    remediation: >
+      Apply authorization middleware to every admin route:
+        - Express: router.use('/admin', requireRole('admin'))
+        - Django: @permission_required('is_staff')
+        - Spring: @PreAuthorize("hasRole('ADMIN')")
+      Test admin routes as non-admin users in your test suite.
+    strings:
+      s1:
+        pattern: |-
+          (\/admin\/|\/superuser\/|\/internal\/|\/management\/|\/ops\/)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (router\.(get|post|put|delete|patch)|@app\.route|@(Get|Post|Put|Delete)Mapping)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-api-006
+    name: Sensitive Data in API Response Headers or Logs
+    severity: MEDIUM
+    confidence: MEDIUM
+    category: information_disclosure
+    language: generic
+    description: >
+      A token, API key, password, or session credential is included in a response
+      header, URL query parameter, or log statement. Tokens in URLs appear in
+      server logs, browser history, and Referer headers.
+      [OWASP API3:2023 – Broken Object Property Level Authorization | WSTG-INPV-15]
+    remediation: >
+      Never place tokens or secrets in URLs. Use Authorization header or request body.
+      Mask sensitive fields in log statements:
+        logger.info("Login attempt for user={}", user.id)  # not user.password
+      Use structured logging with field-level redaction.
+    strings:
+      s1:
+        pattern: |-
+          (logger\.|console\.log|print\(|log\.info|System\.out\.print)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (password|api_key|secret|token|credit_card|ssn|auth)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: gen-api-007
+    name: JWT Algorithm Confusion — alg:none or Weak Algorithm
+    severity: CRITICAL
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      A JWT is verified without explicitly specifying allowed algorithms, or
+      the "none" algorithm is accepted. Attackers can craft tokens that bypass
+      signature verification by setting alg=none or switching RS256 to HS256.
+      [OWASP API2:2023 – Broken Authentication | WSTG-SESS-10]
+    remediation: >
+      Always specify an explicit list of allowed algorithms:
+        - PyJWT: jwt.decode(token, key, algorithms=["HS256"])
+        - jsonwebtoken: jwt.verify(token, key, { algorithms: ['RS256'] })
+        - java-jwt: JWTVerifier.init(Algorithm.RSA256(pub, null)).build()
+      Never pass algorithms=None or omit the algorithms parameter.
+    strings:
+      s1:
+        pattern: |-
+          (algorithms\s*=\s*None|alg.*none|algorithm.*none|"alg"\s*:\s*"none")
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (jwt\.decode|jwt\.verify|JWTVerifier|verify_token)
+        flags: [IGNORECASE]
+    condition: "s1 or (s2 and s1)"
+
+  - id: gen-api-008
+    name: Insecure Direct API Key in Request URL
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: generic
+    description: >
+      An API key, token, or secret is passed as a URL query parameter
+      (?api_key=, ?token=, ?key=). This exposes the credential in server access
+      logs, browser history, CDN edge logs, and Referer headers.
+      [OWASP API2:2023 – Broken Authentication | WSTG-ATHZ-01]
+    remediation: >
+      Pass API keys in the Authorization header or a POST request body:
+        Authorization: Bearer <token>
+        X-API-Key: <key>
+      Never include secrets in GET parameters or URL paths.
+    strings:
+      s1:
+        pattern: |-
+          (\?api[_-]?key=|\?token=|\?secret=|\?access_token=|\?auth=)
+        flags: [IGNORECASE]
+    condition: "s1"

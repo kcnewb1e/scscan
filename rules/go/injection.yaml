@@ -1,0 +1,108 @@
+rules:
+  - id: go-sqli-001
+    name: SQL Injection via fmt.Sprintf in Query String
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: go
+    description: >
+      A SQL query is constructed using fmt.Sprintf() or string concatenation with
+      user-controlled values. This allows attackers to inject SQL statements.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-05]
+    remediation: >
+      Use parameterized queries with ? or $N placeholders:
+        rows, err := db.Query("SELECT ... WHERE id = ?", id)
+      Never use fmt.Sprintf to build SQL strings with untrusted input.
+    strings:
+      s1:
+        pattern: |-
+          fmt\.Sprintf\s*\(\s*["'](?:SELECT|INSERT|UPDATE|DELETE|UNION)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          db\.(Query|QueryRow|Exec)\s*\(\s*fmt\.Sprintf
+        flags: []
+    condition: "s1 or s2"
+
+  - id: go-cmdi-001
+    name: Command Injection via exec.Command with User Input
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      exec.Command() is called where arguments include values from HTTP requests,
+      environment, or stdin. Shell metacharacters can be injected if arguments
+      are not properly isolated.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-12]
+    remediation: >
+      Pass each argument as a separate string to exec.Command (no shell expansion):
+        cmd := exec.Command("ping", "-c", "1", host)
+      Validate each argument against a strict allowlist (alphanumeric + hyphen).
+      Never pass user input to exec.Command when shell=true or via sh -c.
+    strings:
+      s1:
+        pattern: |-
+          exec\.Command\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (r\.FormValue|r\.URL\.Query|c\.Query|c\.Param|os\.Args)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: go-ssrf-001
+    name: SSRF via http.Get / http.Post with User-Controlled URL
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: go
+    description: >
+      http.Get() or http.Post() is called with a URL derived from user input.
+      An attacker can target internal services, cloud metadata (169.254.169.254),
+      or perform blind SSRF for port scanning.
+      [OWASP Top 10 A10:2021 – SSRF | OWASP API7:2023 – SSRF | WSTG-INPV-19]
+    remediation: >
+      Parse and validate the URL before making the request:
+        u, _ := url.Parse(target)
+        if !allowedHosts[u.Hostname()] { return errors.New("forbidden host") }
+      Block private IP ranges and cloud metadata endpoints.
+    strings:
+      s1:
+        pattern: |-
+          http\.(Get|Post|Do|NewRequest)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          (r\.FormValue|r\.URL\.Query|c\.Query|c\.Param|c\.PostForm)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: go-ssti-001
+    name: SSTI via text/template or html/template with User-Controlled Template
+    severity: CRITICAL
+    confidence: HIGH
+    category: ssti
+    language: go
+    description: >
+      text/template.New().Parse() or template.Must() is called with a string
+      containing user input as the template source. Go templates support function
+      calls ({{call .Func args}}) — an attacker injecting template syntax can
+      call dangerous functions or traverse arbitrary data.
+      Note: html/template prevents XSS but not SSTI RCE.
+      [OWASP Top 10 A03:2021 – Injection | WSTG-INPV-18]
+    remediation: >
+      Never use user input as the template source string.
+      Load template files from disk at startup; pass user data only as template data:
+        tmpl, _ := template.ParseFiles("fixed.html")
+        tmpl.Execute(w, userData)
+    strings:
+      s1:
+        pattern: |-
+          template\.(New|Must|ParseFiles)\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          \.Parse\s*\(\s*(r\.|req\.|c\.|userInput|input|body)
+        flags: []
+    condition: "s1 and s2"

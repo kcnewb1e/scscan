@@ -1,0 +1,90 @@
+rules:
+  - id: php-crypto-001
+    name: Use of MD5 for Password Hashing
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: php
+    description: >
+      MD5 is a fast hashing algorithm not designed for passwords. It is
+      trivially crackable via rainbow tables and GPU brute-force. Any
+      password stored with MD5 should be considered compromised.
+    remediation: >
+      Use password_hash($password, PASSWORD_BCRYPT) and password_verify().
+      Bcrypt/Argon2 are slow by design, making brute-force infeasible.
+    strings:
+      s1:
+        pattern: |-
+          md5\s*\(\s*\$(?:password|passwd|pwd|pass)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          md5\s*\(\s*\$_(?:POST|GET|REQUEST)
+        flags: [IGNORECASE]
+    condition: "s1 or s2"
+
+  - id: php-crypto-002
+    name: Use of SHA1 for Password Hashing
+    severity: HIGH
+    confidence: HIGH
+    category: cryptography
+    language: php
+    description: >
+      SHA1 without salt is insecure for passwords. Precomputed attack tables
+      and fast GPUs make SHA1 passwords trivially crackable.
+    remediation: >
+      Replace with password_hash() using PASSWORD_BCRYPT or PASSWORD_ARGON2ID.
+    strings:
+      s1:
+        pattern: |-
+          sha1\s*\(\s*\$(?:password|passwd|pwd|pass)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: php-crypto-003
+    name: Weak Random Number Generation
+    severity: MEDIUM
+    confidence: HIGH
+    category: cryptography
+    language: php
+    description: >
+      rand(), mt_rand(), and array_rand() are not cryptographically secure.
+      Using them for tokens, passwords, or session identifiers allows prediction
+      of output and compromise of security-sensitive values.
+    remediation: >
+      Use random_bytes() or random_int() for cryptographic randomness.
+      For tokens: bin2hex(random_bytes(32)).
+    strings:
+      s1:
+        pattern: |-
+          \b(rand|mt_rand|array_rand|shuffle|str_shuffle)\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (token|secret|key|nonce|csrf|session|password|salt)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: php-crypto-004
+    name: Hard-coded Encryption Key or IV
+    severity: HIGH
+    confidence: MEDIUM
+    category: cryptography
+    language: php
+    description: >
+      An encryption key or initialization vector (IV) is hard-coded as a
+      string literal. If source code is exposed, the key material is
+      compromised and all encrypted data can be decrypted.
+    remediation: >
+      Load keys from environment variables or a secrets manager.
+      Generate IVs randomly per encryption operation using random_bytes().
+    strings:
+      s1:
+        pattern: |-
+          \$(?:key|iv|secret|encryption_key|aes_key)\s*=\s*["'][A-Za-z0-9+/=]{8,}["']
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          openssl_encrypt|openssl_decrypt|mcrypt_encrypt
+        flags: [IGNORECASE]
+    condition: "s1"

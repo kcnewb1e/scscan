@@ -1,0 +1,74 @@
+rules:
+  - id: java-deser-001
+    name: Insecure Java Deserialization via ObjectInputStream
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      ObjectInputStream.readObject() is called on data from an untrusted source
+      (network, user input, file). Java deserialization triggers class constructors
+      and finalizers during deserialization; attackers use pre-existing class
+      gadget chains (Apache Commons Collections, Spring, etc.) to achieve RCE.
+      [OWASP Top 10 A08:2021 – Software and Data Integrity Failures | WSTG-INPV-11]
+    remediation: >
+      Avoid Java serialization for untrusted data entirely.
+      If serialization is required, implement a SerialKiller-style ObjectInputStream
+      that validates class names against an allowlist before deserialization.
+      Use serialization filters (Java 9+ via ObjectInputFilter).
+      Prefer JSON (Jackson, Gson) or protobuf for data exchange.
+    strings:
+      s1:
+        pattern: |-
+          new\s+ObjectInputStream\s*\(
+        flags: []
+      s2:
+        pattern: |-
+          \.readObject\s*\(\s*\)
+        flags: []
+    condition: "s1 or s2"
+
+  - id: java-deser-002
+    name: Insecure Deserialization via XMLDecoder
+    severity: CRITICAL
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      XMLDecoder.readObject() is used with data from an untrusted source.
+      XMLDecoder can instantiate arbitrary Java objects and call their methods,
+      making it equivalent to native Java deserialization for exploitation purposes.
+      This vulnerability has been used to compromise WebLogic servers (CVE-2017-10271).
+      [OWASP Top 10 A08:2021 | WSTG-INPV-11]
+    remediation: >
+      Remove XMLDecoder entirely. Replace with a safe XML parser (JAXB with schema
+      validation) or JSON serialization. Never decode XMLDecoder data from untrusted sources.
+    strings:
+      s1:
+        pattern: |-
+          (XMLDecoder|new\s+java\.beans\.XMLDecoder)
+        flags: []
+    condition: "s1"
+
+  - id: java-deser-003
+    name: Jackson Deserialization with Polymorphic Type Handling
+    severity: HIGH
+    confidence: HIGH
+    category: injection
+    language: java
+    description: >
+      Jackson's ObjectMapper uses enableDefaultTyping() or @JsonTypeInfo with
+      polymorphic type handling enabled. Attackers can supply a crafted JSON payload
+      with a type field pointing to a dangerous class (SSRF via JdbcRowSet,
+      RCE via Spring gadgets).
+      [OWASP Top 10 A08:2021 – Software and Data Integrity Failures]
+    remediation: >
+      Disable default typing: do not call mapper.enableDefaultTyping().
+      Use explicit @JsonSubTypes annotations on a controlled class hierarchy.
+      Update Jackson to >= 2.12.x and use allowlisted subtypes only.
+    strings:
+      s1:
+        pattern: |-
+          (enableDefaultTyping|enableDefaultTypingAsProperty|activateDefaultTyping)
+        flags: []
+    condition: "s1"
