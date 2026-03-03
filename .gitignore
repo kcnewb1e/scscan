@@ -11,7 +11,7 @@ env/
 scscan_*.html
 scscan_*.pdf
 scscan_*.xlsx
-
+scscan_*.docx
 # AI cache
 /tmp/scscan_cache.json
 
