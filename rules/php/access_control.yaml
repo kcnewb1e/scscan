@@ -36,23 +36,37 @@ rules:
     category: access_control
     language: php
     description: >
-      A file contains admin or privileged operations but no role or permission check
-      is found. An unauthenticated or low-privilege user may reach this code path.
+      A file performs privileged operations (delete user, update role, grant permission)
+      but no role or permission check is found. An unauthenticated or low-privilege user
+      may reach this code path.
       [OWASP Top 10 A01:2021 – Broken Access Control | WSTG-ATHZ-02]
     remediation: >
       Add role verification at the top of every admin page or privileged function:
         if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') { die('Forbidden'); }
+      For WordPress: use current_user_can(), check_admin_referer(), or check_ajax_referer().
       Consider using a centralized access control middleware.
     strings:
       s1:
+        # Require actual dangerous privileged function calls — not just the word "admin"
         pattern: |-
-          (admin|delete_user|ban_user|update_role|grant_permission|reset_all)
+          \b(delete_user|ban_user|update_role|grant_permission|reset_all|wp_delete_user|grant_super_admin|revoke_super_admin|remove_user_from_blog)\s*\(
         flags: [IGNORECASE]
       s2:
+        # Framework-agnostic session/role checks
         pattern: |-
           \$_SESSION\s*\[\s*['"](?:role|is_admin|admin|permission)['"]\s*\]
         flags: [IGNORECASE]
-    condition: "s1 and not s2"
+      s3:
+        # String literal array key definitions — not actual code logic (e.g. route maps)
+        pattern: |-
+          ['"]\s*=>\s*['"][^'"]*(?:delete_user|ban_user|update_role|grant_permission|reset_all)[^'"]*['"]
+        flags: [IGNORECASE]
+      s4:
+        # WordPress-native authorization API — these ARE the auth checks
+        pattern: |-
+          (current_user_can\s*\(|check_admin_referer\s*\(|check_ajax_referer\s*\(|wp_verify_nonce\s*\(|user_can\s*\(|is_super_admin\s*\()
+        flags: [IGNORECASE]
+    condition: "s1 and not s2 and not s3 and not s4"
 
   - id: php-ac-003
     name: Open Redirect via header(Location)
@@ -106,3 +120,63 @@ rules:
           (UPDATE\s+\w+\s+SET\s+|->fill\s*\(|->update\s*\()\s*\$_POST
         flags: [IGNORECASE]
     condition: "s1"
+
+  - id: php-ac-005
+    name: Export Endpoint Accessible Without Authentication (Laravel Middleware Bypass)
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: php
+    description: >
+      A function named exportExcel* or that uses Laravel's Excel::download() /
+      ->download(new ...) appears to have no authorization check (no decodeJWT,
+      auth()->check(), Gate::, authorize(), or role verification) within its body.
+      In Laravel apps that whitelist "/export" URLs in middleware (e.g.
+      strpos($url, "/export") !== false → return $next), these endpoints are
+      reachable by unauthenticated users.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Remove "/export" from the middleware bypass list and enforce JWT/session
+      verification for every export route. Alternatively add Gate::authorize()
+      or $this->authorize() at the top of each export function.
+      Route-level: Route::get('/exportExcel...')->middleware('auth');
+    strings:
+      s1:
+        pattern: |-
+          function\s+export\w*\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (decodeJWT|auth\(\)->check\(\)|Gate::|->authorize\(|@can\b|middleware\s*\(\s*['"]auth)
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"
+
+  - id: php-ac-006
+    name: S3 File Upload Without Authorization Check
+    severity: HIGH
+    confidence: MEDIUM
+    category: access_control
+    language: php
+    description: >
+      Storage::disk('s3')->put() is called to upload a file, but no role or
+      ownership check (Gate::, authorize(), role comparison, or decodeJWT
+      verification) is found in the same function. Any authenticated — or
+      unauthenticated if the endpoint is middleware-bypassed — user can upload
+      arbitrary files to the S3 bucket.
+      [OWASP A01:2021 – Broken Access Control | WSTG-ATHZ-02]
+    remediation: >
+      Verify the caller's identity and role before accepting file uploads:
+        $user = auth()->user();
+        if (!$user || !$user->hasRole('uploader')) abort(403);
+      Also validate file type strictly server-side (extension + MIME) and
+      store outside the public bucket path unless explicit public access is intended.
+    strings:
+      s1:
+        pattern: |-
+          Storage::disk\s*\(\s*['"]s3['"]\s*\)\s*->\s*put\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (Gate::|->authorize\(|auth\(\)->check\(\)|decodeJWT|payload\[.role.\]|hasRole\()
+        flags: [IGNORECASE]
+    condition: "s1 and not s2"

@@ -1,0 +1,144 @@
+language: aspx
+category: misconfig
+
+rules:
+  - id: aspx-cfg-001
+    name: Debug Mode Enabled in web.config / compilation
+    severity: HIGH
+    confidence: HIGH
+    category: misconfig
+    language: aspx
+    description: >
+      compilation debug="true" in web.config enables ASP.NET debug mode.
+      This disables compilation optimization, leaks detailed stack traces
+      and source file paths in error pages, and may expose the
+      .axd debug handler. Should never be enabled in production.
+      [OWASP A05:2021 | CWE-489]
+    remediation: >
+      Set debug="false" in <compilation> and deploy with:
+        aspnet_compiler.exe -v / -d false
+      Use retail="true" in <system.web/deployment> for all production servers.
+    strings:
+      s1:
+        pattern: |-
+          <compilation[^>]*debug\s*=\s*["']true["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-cfg-002
+    name: Custom Errors Disabled — Detailed Error Pages Exposed
+    severity: HIGH
+    confidence: HIGH
+    category: misconfig
+    language: aspx
+    description: >
+      customErrors mode="Off" disables ASP.NET's custom error pages,
+      causing detailed exception messages including stack traces, file paths,
+      and connection strings to be returned to all clients — including attackers.
+      [OWASP A05:2021 | CWE-209]
+    remediation: >
+      Set customErrors mode="On" or mode="RemoteOnly" in web.config:
+        <customErrors mode="RemoteOnly" defaultRedirect="~/Error"/>
+      Use ELMAH or Application Insights to capture exceptions server-side.
+    strings:
+      s1:
+        pattern: |-
+          <customErrors[^>]*mode\s*=\s*["']Off["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-cfg-003
+    name: ASP.NET Tracing Enabled in Production
+    severity: MEDIUM
+    confidence: HIGH
+    category: misconfig
+    language: aspx
+    description: >
+      <trace enabled="true"> in web.config or trace="true" in a Page
+      directive enables the trace viewer (trace.axd). This endpoint
+      exposes request parameters, session state, form variables,
+      server variables, and application state to any remote user.
+      [OWASP A05:2021 | CWE-215]
+    remediation: >
+      Disable tracing: <trace enabled="false" localOnly="true"/>
+      Remove trace="true" from all Page directives before deployment.
+    strings:
+      s1:
+        pattern: |-
+          <trace\s[^>]*enabled\s*=\s*["']true["']|Trace\s*=\s*["']true["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-cfg-004
+    name: HTTP Runtime maxRequestLength Set Very High
+    severity: LOW
+    confidence: MEDIUM
+    category: misconfig
+    language: aspx
+    description: >
+      httpRuntime maxRequestLength is set to an unusually large value
+      (over 10 MB), which can facilitate denial-of-service attacks by
+      allowing extremely large payloads to be uploaded without restriction.
+      [CWE-400 | OWASP A05:2021]
+    remediation: >
+      Keep maxRequestLength at a reasonable value (default is 4096 KB = 4 MB).
+      If large file uploads are required, use a dedicated upload endpoint
+      with streaming and rate limiting. Consider also setting
+      maxAllowedContentLength in system.webServer/security/requestFiltering.
+    strings:
+      s1:
+        pattern: |-
+          maxRequestLength\s*=\s*["'](\d{6,})["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-cfg-005
+    name: ViewState Encryption Not Enforced
+    severity: MEDIUM
+    confidence: HIGH
+    category: misconfig
+    language: aspx
+    description: >
+      viewStateEncryptionMode is set to "Never" or not set to "Always",
+      leaving ViewState data unencrypted. Encoded-but-unencrypted ViewState
+      may expose sensitive server-side data to clients.
+      [CWE-312]
+    remediation: >
+      Set viewStateEncryptionMode="Always" in the Page directive or
+      web.config <pages> element to ensure ViewState is always encrypted.
+    strings:
+      s1:
+        pattern: |-
+          viewStateEncryptionMode\s*=\s*["']Never["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-cfg-006
+    name: HTTP VERB Restriction Missing (Non-GET/POST Methods Allowed)
+    severity: LOW
+    confidence: LOW
+    category: misconfig
+    language: aspx
+    description: >
+      No HTTP verb filtering is applied. Methods like PUT, DELETE, TRACE,
+      OPTIONS, or CONNECT may be allowed by the server. TRACE can be
+      abused for Cross-Site Tracing (XST) attacks.
+      [OWASP A05:2021]
+    remediation: >
+      Restrict allowed HTTP verbs in web.config:
+        <system.webServer>
+          <security>
+            <requestFiltering>
+              <verbs allowUnlisted="false">
+                <add verb="GET" allowed="true"/>
+                <add verb="POST" allowed="true"/>
+              </verbs>
+            </requestFiltering>
+          </security>
+        </system.webServer>
+    strings:
+      s1:
+        pattern: |-
+          allowUnlisted\s*=\s*["']true["']
+        flags: [IGNORECASE]
+    condition: "s1"

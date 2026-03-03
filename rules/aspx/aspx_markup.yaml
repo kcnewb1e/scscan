@@ -1,0 +1,480 @@
+language: aspx
+category: aspx_markup
+rules:
+- id: aspx-markup-xss-001
+  name: Unencoded Inline Expression — <%= %> Outputs User-Controlled Value
+  severity: HIGH
+  confidence: MEDIUM
+  category: xss
+  description: '<%= expr %> renders the value directly into HTML without encoding.
+    If the value originates from a database field, query string, or server-side variable,
+    it may contain attacker-controlled content that executes as JavaScript (Stored/Reflected
+    XSS). Use <%: expr %> instead which auto HTML-encodes in ASP.NET 4+.
+
+    '
+  remediation: 'Replace <%= expr %> with <%: expr %> to auto-encode output. For rich-text
+    fields that intentionally contain HTML, sanitize server-side with AntiXssEncoder
+    before rendering.
+
+    '
+  strings:
+    s1:
+      pattern: <%\s*=\s*[A-Za-z_][A-Za-z0-9_.()"\s]*\s*%>
+      flags: []
+    s2:
+      pattern: (Request\.(QueryString|Form|Params|Item|Cookies)|Request\[|Session\[|ViewState\[|ViewBag\.|TempData\[|HttpContext\.Current\.(Request|Session))
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-markup-xss-002
+  name: Unencoded Data-Binding Expression — <%# Eval(...) %> in HTML Context
+  severity: MEDIUM
+  confidence: MEDIUM
+  category: xss
+  description: '<%# Eval("field") %> digunakan pada atribut HTML yang dapat
+
+    mengeksekusi script atau melakukan redirect jika field berisi
+
+    data user-controlled. Deteksi dibatasi pada atribut native HTML
+
+    berbahaya (onclick, onload, href pada <a> biasa). Komponen
+
+    DevExpress (NavigateUrl, ImageUrl) dikecualikan karena memerlukan
+
+    taint-tracking untuk konfirmasi. [CWE-79]
+
+    '
+  remediation: 'Use <%# Server.HtmlEncode(Eval("field").ToString()) %> or <%#: Eval("field")
+    %> (encoded data-binding syntax in ASP.NET 4.5+). Avoid placing raw Eval() in
+    style= or href= attributes.
+
+    '
+  strings:
+    s1:
+      pattern: <%#\s*Eval\s*\(\s*"[^"]+"\s*\)\s*%>
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (onclick\s*=\s*["\']?\s*<%#|onload\s*=\s*["\']?\s*<%#|<a\b[^>]*\bhref\s*=\s*["\']?\s*<%#|<iframe\b[^>]*\bsrc\s*=\s*["\']?\s*<%#)
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-markup-xss-003
+  name: ValidateRequest Disabled in Page Directive
+  severity: HIGH
+  confidence: HIGH
+  category: xss
+  description: 'ValidateRequest="false" in the <%@ Page %> directive disables ASP.NET''s
+    built-in XSS request validation for this page. Attackers can submit HTML/script
+    tags in form fields without triggering the framework''s protective HttpRequestValidationException.
+
+    '
+  remediation: 'Remove ValidateRequest="false". If rich-text input is required, keep
+    validation enabled and sanitize specific fields server-side using AntiXssEncoder
+    or HtmlSanitizer library.
+
+    '
+  strings:
+    s1:
+      pattern: <%@\s*Page\s[^%]*ValidateRequest\s*=\s*"false"
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-markup-redirect-001
+  name: NavigateUrl Bound to Eval() — Perlu Verifikasi Manual (Informational)
+  severity: LOW
+  confidence: LOW
+  category: open_redirect
+  description: 'NavigateUrl pada komponen DevExpress HyperLink diikat langsung
+
+    ke field database via Eval(). Ini BUKAN otomatis merupakan Open
+
+    Redirect — scanner tidak dapat memverifikasi apakah URL sudah
+
+    divalidasi di Code-Behind atau stored procedure. Lakukan review
+
+    manual: pastikan nilai field tidak bisa diisi URL eksternal oleh
+
+    user. [CWE-601 — Low Confidence, Needs Taint-Tracking]
+
+    '
+  remediation: 'Validate NavigateUrl values against an allowlist of trusted URL prefixes
+    (e.g., must start with "~/"). Reject javascript: and data: URI schemes. Consider
+    storing only relative paths.
+
+    '
+  strings:
+    s1:
+      pattern: NavigateUrl\s*=\s*'<%#\s*Eval\s*\(\s*"[^"]+"\s*\)\s*%>'
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-markup-redirect-002
+  name: Open Redirect (Informational) — SetNavigateUrl dari Callback Data Dinamis
+  severity: LOW
+  confidence: LOW
+  category: open_redirect
+  description: 'SetNavigateUrl() dipanggil dengan nilai yang berasal dari callbackData
+
+    (data kembalian server via callback). Scanner tidak dapat memverifikasi
+
+    apakah nilai URL tersebut berasal dari DB internal yang aman atau dari
+
+    input user yang bisa dimanipulasi.
+
+    Jika data[N] berasal dari DB internal dan tidak bisa diisi user → FP.
+
+    Jika user bisa menyisipkan string ke DB yang dipantulkan ke sini →
+
+    potensi DOM-based XSS via javascript: URI atau Open Redirect.
+
+    Lakukan review manual: cek sumber data di OnCustomCallback handler.
+
+    [CWE-601 | CWE-79 — LOW CONFIDENCE, Informational]
+
+    '
+  remediation: "Di OnCustomCallback, sanitasi URL sebelum dimasukkan ke hasil callback:\n\
+    \  var url = GetUrlFromDb(id);\n  // Pastikan URL hanya relative path atau domain\
+    \ trusted\n  if (!url.StartsWith(\"/\") && !url.StartsWith(\"https://trusted.domain\"\
+    ))\n      url = \"#\"; // fallback aman\n  e.Result = url;\nDi sisi client, pertimbangkan:\
+    \ SetNavigateUrl(encodeURI(data[2])).\n"
+  strings:
+    s1:
+      pattern: \.SetNavigateUrl\s*\(\s*\w+\s*\[\s*\d+\s*\]\s*\)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: callbackData\.split\s*\(
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-markup-upload-001
+  name: File Upload Control Without AllowedFileExtensions Restriction
+  severity: HIGH
+  confidence: HIGH
+  category: file_operations
+  description: 'ASPxUploadControl or asp:FileUpload present without AllowedFileExtensions
+    validation settings. Without an extension whitelist, users can upload .aspx, .ashx,
+    .config, or other executable file types — enabling webshell upload and Remote
+    Code Execution if the upload directory is web-accessible.
+
+    '
+  remediation: 'Add <ValidationSettings AllowedFileExtensions=".jpg,.png,.pdf,.docx"/>
+    to ASPxUploadControl. Also validate file content (magic bytes) and MIME type server-side
+    in the OnFileUploadComplete handler. Store uploaded files outside the web root
+    or in blob storage.
+
+    '
+  strings:
+    s1:
+      pattern: <(dx:ASPxUploadControl|asp:FileUpload)\s
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: AllowedFileExtensions\s*=
+      flags:
+      - IGNORECASE
+  condition: s1 and not s2
+- id: aspx-markup-upload-002
+  name: File Upload Allows Executable Extensions
+  severity: CRITICAL
+  confidence: HIGH
+  category: file_operations
+  description: 'AllowedFileExtensions includes executable or server-side script extensions
+    (.aspx, .ashx, .cs, .php, .exe, .dll, .config). Uploading these file types to
+    a web-accessible folder enables Remote Code Execution or configuration override.
+
+    '
+  remediation: 'Remove all executable extensions from AllowedFileExtensions. Only
+    allow safe content types: images, documents, archives. Validate server-side with
+    magic byte check regardless of extension.
+
+    '
+  strings:
+    s1:
+      pattern: AllowedFileExtensions\s*=\s*"[^"]*\.(aspx|ashx|cs|php|exe|dll|config|bat|cmd|sh|ps1)[^"]*"
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-markup-filterinject-001
+  name: Client-Side Filter Injection — ApplyFilter with String Concatenation
+  severity: HIGH
+  confidence: HIGH
+  category: injection
+  description: 'ApplyFilter() called with a filter expression built by concatenating
+    a user-selected or user-entered value (e.g., from GetValue(), GetText(), or a
+    JavaScript variable) without sanitization. DevExpress GridView filter expressions
+    are eval''d server-side — a malicious filter may bypass intended data access restrictions
+    (IDOR) or cause information disclosure by manipulating filter logic.
+
+    '
+  remediation: 'Validate and sanitize filter values before constructing the filter
+    expression. Use server-side filtering (OnCustomCallback) with parameterized queries
+    instead of passing raw client values. Limit filterable columns to non-sensitive
+    fields.
+
+    '
+  strings:
+    s1:
+      pattern: \.ApplyFilter\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: filterExpression\s*=\s*["'][^"']*\s*\+\s*
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-markup-filterinject-002
+  name: IDOR Risk — Grid Filter Built from Unvalidated Client Value
+  severity: MEDIUM
+  confidence: MEDIUM
+  category: access_control
+  description: 'ApplyFilter() called with an expression that includes a value from
+    GetText() or GetValue() — a user-controlled widget value is injected into a server-side
+    filter expression. Without authorization checks, users can manipulate the filter
+    to view records belonging to other users (IDOR).
+
+    '
+  remediation: 'Apply data access controls server-side in the OnDataBinding event.
+    Never rely on client-side filter expressions alone for authorization. Enforce
+    row-level security at the query layer.
+
+    '
+  strings:
+    s1:
+      pattern: \.ApplyFilter\s*\([^)]*\.GetText\s*\(\)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: \.ApplyFilter\s*\([^)]*\.GetValue\s*\(\)
+      flags:
+      - IGNORECASE
+  condition: s1 or s2
+- id: aspx-markup-callback-001
+  name: '[RETIRED] Callback Concat — Frontend Only, No Real Sink'
+  severity: LOW
+  confidence: LOW
+  category: injection
+  description: '[RETIRED — FP RATE TERLALU TINGGI]
+
+    Concatenation di PerformCallback() adalah pola normal DevExpress.
+
+    Kerentanan nyata ada di backend: OnCustomCallback handler yang
+
+    memproses parameter tanpa validasi. Gunakan rule aspx-callback-backend-001
+
+    untuk deteksi yang akurat.
+
+    '
+  remediation: 'Validate and whitelist all callback command strings server-side. Use
+    structured data (JSON) instead of delimited strings for callback parameters. Never
+    execute callback commands without authorization checks on the server.
+
+    '
+  strings:
+    s1:
+      pattern: \.PerformCallback\s*\([^)]*\+\s*
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (\.GetText\(\)|\.GetValue\(\))
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: OnCustomCallback\s*=\s*["\'][^"\']+["\']
+      flags:
+      - IGNORECASE
+  condition: "False"
+- id: aspx-markup-callback-002
+  name: IDOR Risk — PerformCallback Mengirim ID Sensitif Tanpa Auth Check Terverifikasi
+  severity: LOW
+  confidence: LOW
+  category: access_control
+  description: "PerformCallback() memanggil operasi sensitif (Delete, Approve, dll.)\n\
+    sambil menggabungkan ID record langsung dari sisi client. Ini berpotensi\nIDOR\
+    \ jika backend OnCustomCallback handler tidak memvalidasi bahwa user\nyang login\
+    \ benar-benar berhak melakukan operasi pada ID tersebut.\nBUKAN FP teknis — perlu\
+    \ review manual di Code-Behind (.cs):\n  verifikasi ada pengecekan: \"apakah user_id\
+    \ punya akses ke project_id ini?\"\n[CWE-284 | OWASP A01:2021 — LOW CONFIDENCE,\
+    \ Manual Taint Review]\n"
+  remediation: "Di OnCustomCallback handler, tambahkan ownership check sebelum operasi:\n\
+    \  int projectId = int.Parse(parts[1]);\n  var proj = db.Projects.FirstOrDefault(p\
+    \ => p.Id == projectId\n                                         && p.OwnerId\
+    \ == currentUserId);\n  if (proj == null) { e.Result = \"UNAUTHORIZED\"; return;\
+    \ }\nJangan percaya ID yang datang dari client tanpa verifikasi kepemilikan.\n"
+  strings:
+    s1:
+      pattern: \.PerformCallback\s*\(\s*"(Delete|Approve|Reject|Submit|Confirm)[^"]*"\s*\+
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-markup-massassign-001
+  name: Mass Assignment Risk — PK/FK di-Bind() dalam Konteks Edit (Manual Review)
+  severity: LOW
+  confidence: LOW
+  category: access_control
+  description: 'Bind() digunakan pada field yang tampak Primary Key atau Foreign Key
+
+    (_id, _kode) di dalam konteks kontrol yang dapat diedit (EditItemTemplate,
+
+    ASPxTextBox, EditForm). Jika field ini tidak di-set ReadOnly dan dikirim
+
+    balik ke server saat Save, user bisa memanipulasi ID via intercept.
+
+    Jika field ini di dalam GridView read-only atau display-only → FP.
+
+    Lakukan review manual: pastikan server-side tidak mempercayai ID
+
+    yang datang dari client untuk operasi update/insert.
+
+    [CWE-915 | OWASP A03:2021 — LOW CONFIDENCE, Manual Review]
+
+    '
+  remediation: "Gunakan Eval() (one-way) untuk field PK/FK — jangan Bind() (two-way):\n\
+    \  Sebelum: Value='<%# Bind(\"project_id\") %>'\n  Sesudah: Value='<%# Eval(\"\
+    project_id\") %>'\nAtau set ReadOnly=\"True\" pada kontrol tersebut.\nDi Code-Behind:\
+    \ JANGAN ambil project_id dari PostBack data —\nambil dari Session/ViewState yang\
+    \ di-set server saat load.\n"
+  strings:
+    s1:
+      pattern: Bind\s*\(\s*"[a-z_]*(_id|_kode|_key)\s*"\s*\)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: ReadOnly\s*=\s*"True"
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: (EditItemTemplate|EditForm\b|StartEdit\b|<dx:ASPxTextBox\b|<dx:ASPxSpinEdit\b|<dx:ASPxDateEdit\b|<dx:ASPxComboBox\b|<asp:TextBox\b|<asp:DropDownList\b|<asp:GridView\b)
+      flags:
+      - IGNORECASE
+  condition: s1 and not s2 and s3
+- id: aspx-markup-infodisclosure-001
+  name: Hidden Field Menyimpan Nilai Credential Sensitif di Client
+  severity: LOW
+  confidence: MEDIUM
+  category: information_disclosure
+  description: 'ClientVisible="false" digunakan bersamaan dengan Bind() pada
+
+    field yang namanya mengindikasikan data sensitif (password, secret,
+
+    token, api_key). Nilai tersebut tetap ada di HTML source dan dapat
+
+    dilihat via browser DevTools. Primary Key (_id, _kode) dikecualikan
+
+    karena bukan data credential. [CWE-312]
+
+    '
+  remediation: 'Do not store sensitive IDs in hidden client-side fields. Keep sensitive
+    state server-side (Session or ViewState with encryption). If client-side IDs are
+    necessary, sign them to prevent tampering.
+
+    '
+  strings:
+    s1:
+      pattern: ClientVisible\s*=\s*"false"
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: Bind\s*\(\s*"[a-z_]*(password|passwd|pwd|secret|api_key|apikey|auth_key|private_key)[a-z_]*"\s*\)
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-markup-misconfig-001
+  name: Page Directive Missing EnableViewStateMac or ViewState Encryption
+  severity: LOW
+  confidence: LOW
+  category: misconfig
+  description: 'Page directive does not explicitly enable ViewState MAC validation
+    or ViewState encryption. Without MAC validation, ViewState can be tampered with
+    by the client — potentially bypassing server-side validation or causing unexpected
+    state changes.
+
+    '
+  remediation: 'Add EnableViewStateMac="true" ViewStateEncryptionMode="Always" to
+    the <%@ Page %> directive, or set it globally in web.config under <pages enableViewStateMac="true"/>.
+
+    '
+  strings:
+    s1:
+      pattern: <%@\s*Page\s[^%]+
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: EnableViewStateMac\s*=\s*"true"
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: ViewStateEncryptionMode\s*=\s*"Always"
+      flags:
+      - IGNORECASE
+    s4:
+      pattern: MasterPageFile\s*=\s*"
+      flags:
+      - IGNORECASE
+  condition: s1 and not (s2 or s3) and not s4
+- id: aspx-markup-misconfig-002
+  name: Grid Allows Delete Without Confirmation Prompt
+  severity: LOW
+  confidence: MEDIUM
+  category: misconfig
+  description: 'ASPxGridView defines a CommandColumn with delete button but no client-side
+    confirmation handler is present. Users may accidentally delete records without
+    a confirmation dialog — also signals that CSRF protection may not be considered
+    for destructive actions.
+
+    '
+  remediation: 'Add a ConfirmDelete="true" or implement a client-side confirmation
+    via ClientSideEvents. Ensure delete operations validate CSRF token and user authorization
+    server-side.
+
+    '
+  strings:
+    s1:
+      pattern: GridViewCommandColumn[^>]*
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: OnRowDeleting\s*=
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: (ConfirmDelete\s*=\s*"true"|confirm\s*\()
+      flags:
+      - IGNORECASE
+  condition: s1 and s2 and not s3
+- id: aspx-callback-backend-001
+  name: OnCustomCallback Handler Memproses Parameter Tanpa Validasi
+  severity: HIGH
+  confidence: MEDIUM
+  category: injection
+  language: aspx
+  description: 'Event handler OnCustomCallback menerima parameter (e.callbackData)
+
+    dan langsung menggunakannya untuk operasi sensitif (query, file I/O,
+
+    pemanggilan method) tanpa sanitasi atau validasi whitelist.
+
+    Ini adalah sink nyata Callback Injection — berbeda dengan sisi client
+
+    yang hanya mengirim string. [CWE-20 | OWASP A03:2021]
+
+    '
+  remediation: "Validasi parameter callbackData di sisi server sebelum diproses:\n\
+    \  string[] parts = e.callbackData.Split(';');\n  if (!allowedCommands.Contains(parts[0]))\
+    \ return;\n  int id = int.Parse(parts[1]);  // gunakan TryParse + range check\n\
+    Jangan pernah menjalankan command atau query langsung dari raw callbackData.\n"
+  strings:
+    s1:
+      pattern: void\s+\w+_CustomCallback\s*\(\s*object\s+\w+\s*,\s*\w+CallbackEventArgs\s+e\s*\)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (e\.callbackData\b(?!\s*==)(?!\s*\.Split)(?!\s*\.StartsWith)|e\.callbackData\s*\.\s*Split[^;]+\[\s*\d+\s*\]\s*(?!;?\s*//))
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: (ExecuteNonQuery|ExecuteReader|ExecuteScalar|File\.(Read|Write|Delete|Open)|Process\.Start|Response\.Redirect\s*\()
+      flags:
+      - IGNORECASE
+  condition: s1 and s2 and s3

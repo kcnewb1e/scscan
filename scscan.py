@@ -22,7 +22,7 @@ Usage:
 """
 
 import os, sys, re, json, hashlib, shutil, subprocess
-import zipfile, tarfile, tempfile, textwrap, time, argparse
+import zipfile, tarfile, tempfile, textwrap, time, argparse, bisect
 from dataclasses import dataclass, field
 from typing import Optional
 from datetime import datetime
@@ -47,6 +47,24 @@ try:
     HAS_OPENPYXL = True
 except ImportError:
     HAS_OPENPYXL = False
+
+try:
+    import yara
+    HAS_YARA = True
+except ImportError:
+    HAS_YARA = False
+
+try:
+    import docx  # python-docx
+    HAS_DOCX = True
+except ImportError:
+    HAS_DOCX = False
+
+try:
+    import matplotlib
+    HAS_MATPLOTLIB = True
+except ImportError:
+    HAS_MATPLOTLIB = False
 
 # ─────────────────────────────────────────────
 # Color
@@ -92,7 +110,7 @@ SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 VERSION       = "1.0.0"
 RULES_DIR     = Path(__file__).parent / "rules"
 CACHE_FILE    = Path(tempfile.gettempdir()) / "scscan_cache.json"
-MAX_FILE_SIZE = 200_000   # bytes — skip files larger than this
+MAX_FILE_SIZE = 500_000   # bytes — skip files larger than this (override with --max-filesize)
 
 LANG_EXTENSIONS = {
     "php":        [".php", ".php5", ".phtml", ".inc", ".blade.php"],
@@ -101,6 +119,8 @@ LANG_EXTENSIONS = {
     "ruby":       [".rb", ".erb", ".rake"],
     "java":       [".java"],
     "go":         [".go"],
+    "aspx":       [".asp", ".aspx", ".ascx", ".cshtml", ".vbhtml", ".master"],
+    "csharp":     [".cs"],
     "template":   [".twig", ".jinja", ".jinja2", ".html", ".htm"],
     "config":     [".env", ".ini", ".cfg", ".conf", ".yaml", ".yml",
                    ".xml", ".toml", ".properties"],
@@ -119,6 +139,234 @@ DEP_FILES = {
     "ruby":       ["Gemfile", "Gemfile.lock"],
     "java":       ["pom.xml", "build.gradle"],
 }
+
+# ─────────────────────────────────────────────
+# OWASP & CVSS Mapping Tables
+# ─────────────────────────────────────────────
+
+# ── OWASP Web Top 10 2021 ────────────────────────────────────────────────────
+OWASP_WEB: dict[str, str] = {
+    # category keyword → "AXX:2021 – Name"
+    "injection":            "A03:2021 – Injection",
+    "sqli":                 "A03:2021 – Injection",
+    "sql_injection":        "A03:2021 – Injection",
+    "cmdi":                 "A03:2021 – Injection",
+    "command_injection":    "A03:2021 – Injection",
+    "ldap":                 "A03:2021 – Injection",
+    "xpath":                "A03:2021 – Injection",
+    "xss":                  "A03:2021 – Injection",
+    "xxe":                  "A05:2021 – Security Misconfiguration",
+    "deserialization":      "A08:2021 – Software and Data Integrity Failures",
+    "crypto":               "A02:2021 – Cryptographic Failures",
+    "cryptography":         "A02:2021 – Cryptographic Failures",
+    "secrets":              "A02:2021 – Cryptographic Failures",
+    "auth":                 "A07:2021 – Identification and Authentication Failures",
+    "authentication":       "A07:2021 – Identification and Authentication Failures",
+    "session":              "A07:2021 – Identification and Authentication Failures",
+    "access_control":       "A01:2021 – Broken Access Control",
+    "authorization":        "A01:2021 – Broken Access Control",
+    "idor":                 "A01:2021 – Broken Access Control",
+    "open_redirect":        "A01:2021 – Broken Access Control",
+    "misconfig":            "A05:2021 – Security Misconfiguration",
+    "misconfiguration":     "A05:2021 – Security Misconfiguration",
+    "file_operations":      "A01:2021 – Broken Access Control",
+    "file_upload":          "A04:2021 – Insecure Design",
+    "information_disclosure":"A05:2021 – Security Misconfiguration",
+    "dependency":           "A06:2021 – Vulnerable and Outdated Components",
+    "logging":              "A09:2021 – Security Logging and Monitoring Failures",
+    "ssrf":                 "A10:2021 – Server-Side Request Forgery",
+    "path_traversal":       "A01:2021 – Broken Access Control",
+    "xst":                  "A05:2021 – Security Misconfiguration",
+    "cors":                 "A05:2021 – Security Misconfiguration",
+    "csrf":                 "A01:2021 – Broken Access Control",
+    "general":              "A05:2021 – Security Misconfiguration",
+}
+
+# ── OWASP Mobile Top 10 2024 ─────────────────────────────────────────────────
+OWASP_MOBILE: dict[str, str] = {
+    "injection":            "M4:2024 – Insufficient Input/Output Validation",
+    "sqli":                 "M4:2024 – Insufficient Input/Output Validation",
+    "xss":                  "M4:2024 – Insufficient Input/Output Validation",
+    "cmdi":                 "M4:2024 – Insufficient Input/Output Validation",
+    "crypto":               "M10:2024 – Insufficient Cryptography",
+    "cryptography":         "M10:2024 – Insufficient Cryptography",
+    "secrets":              "M9:2024 – Insecure Data Storage",
+    "auth":                 "M3:2024 – Insecure Authentication/Authorization",
+    "authentication":       "M3:2024 – Insecure Authentication/Authorization",
+    "access_control":       "M3:2024 – Insecure Authentication/Authorization",
+    "authorization":        "M3:2024 – Insecure Authentication/Authorization",
+    "information_disclosure":"M9:2024 – Insecure Data Storage",
+    "misconfig":            "M8:2024 – Security Misconfiguration",
+    "misconfiguration":     "M8:2024 – Security Misconfiguration",
+    "deserialization":      "M4:2024 – Insufficient Input/Output Validation",
+    "logging":              "M9:2024 – Insecure Data Storage",
+    "file_operations":      "M9:2024 – Insecure Data Storage",
+    "file_upload":          "M4:2024 – Insufficient Input/Output Validation",
+    "dependency":           "M6:2024 – Inadequate Privacy Controls",
+    "session":              "M3:2024 – Insecure Authentication/Authorization",
+    "open_redirect":        "M4:2024 – Insufficient Input/Output Validation",
+    "ssrf":                 "M4:2024 – Insufficient Input/Output Validation",
+    "cors":                 "M8:2024 – Security Misconfiguration",
+    "general":              "M8:2024 – Security Misconfiguration",
+}
+
+# ── OWASP API Security Top 10 2023 ───────────────────────────────────────────
+OWASP_API: dict[str, str] = {
+    "access_control":       "API1:2023 – Broken Object Level Authorization",
+    "idor":                 "API1:2023 – Broken Object Level Authorization",
+    "authorization":        "API1:2023 – Broken Object Level Authorization",
+    "auth":                 "API2:2023 – Broken Authentication",
+    "authentication":       "API2:2023 – Broken Authentication",
+    "session":              "API2:2023 – Broken Authentication",
+    "information_disclosure":"API3:2023 – Broken Object Property Level Authorization",
+    "secrets":              "API3:2023 – Broken Object Property Level Authorization",
+    "injection":            "API8:2023 – Security Misconfiguration",
+    "sqli":                 "API8:2023 – Security Misconfiguration",
+    "xss":                  "API8:2023 – Security Misconfiguration",
+    "cmdi":                 "API8:2023 – Security Misconfiguration",
+    "misconfig":            "API8:2023 – Security Misconfiguration",
+    "misconfiguration":     "API8:2023 – Security Misconfiguration",
+    "cors":                 "API8:2023 – Security Misconfiguration",
+    "crypto":               "API2:2023 – Broken Authentication",
+    "cryptography":         "API2:2023 – Broken Authentication",
+    "deserialization":      "API8:2023 – Security Misconfiguration",
+    "file_upload":          "API8:2023 – Security Misconfiguration",
+    "dependency":           "API9:2023 – Improper Inventory Management",
+    "logging":              "API10:2023 – Unsafe Consumption of APIs",
+    "ssrf":                 "API7:2023 – Server Side Request Forgery",
+    "open_redirect":        "API1:2023 – Broken Object Level Authorization",
+    "general":              "API8:2023 – Security Misconfiguration",
+}
+
+def _norm_category(cat: str) -> str:
+    """Normalise category string to lowercase key for OWASP lookup."""
+    return cat.lower().strip().replace("-", "_").replace(" ", "_")
+
+def get_owasp(category: str, app_type: str = "web") -> str:
+    """Return OWASP classification string for a given category and app type."""
+    k = _norm_category(category)
+    if app_type == "mobile":
+        return OWASP_MOBILE.get(k, OWASP_MOBILE.get("general", "–"))
+    elif app_type == "api":
+        return OWASP_API.get(k, OWASP_API.get("general", "–"))
+    else:  # web (default)
+        return OWASP_WEB.get(k, OWASP_WEB.get("general", "–"))
+
+# ── CVSS 3.1 Base Score ───────────────────────────────────────────────────────
+# Formula: CVSS v3.1 Base Score = f(ISS, ESS) per specification.
+# We use a lookup table per (category, severity) to produce consistent,
+# pre-calibrated vector strings and numeric scores.
+# Vector components: AV/AC/PR/UI/S/C/I/A
+_CVSS_TABLE: dict[tuple[str, str], tuple[str, float]] = {
+    # (norm_category, severity) → (vector_string, score)
+
+    # ── CRITICAL ─────────────────────────────────────────────────────────────
+    ("injection",            "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("sqli",                 "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("sql_injection",        "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("cmdi",                 "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("command_injection",    "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("deserialization",      "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("crypto",               "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("cryptography",         "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("secrets",              "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("file_operations",      "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("file_upload",          "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("access_control",       "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    ("auth",                 "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+    ("authentication",       "CRITICAL"): ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+
+    # ── HIGH ─────────────────────────────────────────────────────────────────
+    ("injection",            "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("sqli",                 "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("sql_injection",        "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("xss",                  "HIGH"):     ("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:H/A:N", 8.2),
+    ("cmdi",                 "HIGH"):     ("AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H", 9.9),
+    ("deserialization",      "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+    ("open_redirect",        "HIGH"):     ("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+    ("crypto",               "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("cryptography",         "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("secrets",              "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("access_control",       "HIGH"):     ("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N", 8.1),
+    ("auth",                 "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("authentication",       "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("misconfig",            "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("misconfiguration",     "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("file_operations",      "HIGH"):     ("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N", 8.1),
+    ("file_upload",          "HIGH"):     ("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 8.8),
+    ("ssrf",                 "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N", 8.6),
+    ("ldap",                 "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N", 9.1),
+    ("xpath",                "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5),
+    ("xxe",                  "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+    ("cors",                 "HIGH"):     ("AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N", 9.3),
+    ("dependency",           "HIGH"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
+
+    # ── MEDIUM ───────────────────────────────────────────────────────────────
+    ("xss",                  "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+    ("open_redirect",        "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1),
+    ("injection",            "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N", 6.5),
+    ("sqli",                 "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N", 6.5),
+    ("access_control",       "MEDIUM"):   ("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", 6.5),
+    ("auth",                 "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N", 7.4),
+    ("authentication",       "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N", 7.4),
+    ("crypto",               "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N", 5.9),
+    ("cryptography",         "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N", 5.9),
+    ("misconfig",            "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("misconfiguration",     "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("information_disclosure","MEDIUM"):  ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("file_operations",      "MEDIUM"):   ("AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", 6.5),
+    ("logging",              "MEDIUM"):   ("AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N", 4.3),
+    ("ssrf",                 "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N", 6.8),
+    ("cors",                 "MEDIUM"):   ("AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:L/A:N", 6.8),
+    ("csrf",                 "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N", 6.5),
+    ("dependency",           "MEDIUM"):   ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N", 6.5),
+
+    # ── LOW ──────────────────────────────────────────────────────────────────
+    ("xss",                  "LOW"):      ("AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N", 4.7),
+    ("open_redirect",        "LOW"):      ("AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N", 4.7),
+    ("misconfig",            "LOW"):      ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("misconfiguration",     "LOW"):      ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("information_disclosure","LOW"):     ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N", 5.3),
+    ("access_control",       "LOW"):      ("AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N", 4.2),
+    ("logging",              "LOW"):      ("AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N", 3.3),
+    ("auth",                 "LOW"):      ("AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N", 4.2),
+    ("authentication",       "LOW"):      ("AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N", 4.2),
+    ("secrets",              "LOW"):      ("AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N", 3.3),
+    ("dependency",           "LOW"):      ("AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N", 3.7),
+    ("general",              "LOW"):      ("AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N", 3.7),
+}
+
+# Fallback score per severity when no specific (category, severity) entry exists
+_CVSS_FALLBACK: dict[str, tuple[str, float]] = {
+    "CRITICAL": ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+    "HIGH":     ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",  9.1),
+    "MEDIUM":   ("AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",  5.3),
+    "LOW":      ("AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",  3.7),
+    "INFO":     ("AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:N",  0.0),
+}
+
+def get_cvss(category: str, severity: str) -> tuple[str, float]:
+    """Return (vector_string, score) for a finding's category + severity."""
+    k = _norm_category(category)
+    s = severity.upper()
+    entry = _CVSS_TABLE.get((k, s))
+    if entry:
+        return entry
+    # Try parent category (strip suffix after _)
+    parts = k.split("_")
+    if len(parts) > 1:
+        entry = _CVSS_TABLE.get((parts[0], s))
+        if entry:
+            return entry
+    return _CVSS_FALLBACK.get(s, _CVSS_FALLBACK["INFO"])
+
+def enrich_finding(f: "Finding", app_type: str = "web") -> "Finding":
+    """Attach owasp + cvss_vector/score to a Finding in-place."""
+    f.owasp       = get_owasp(f.category, app_type)
+    vec, score    = get_cvss(f.category, f.severity)
+    f.cvss_vector = vec
+    f.cvss_score  = score
+    return f
 
 # ─────────────────────────────────────────────
 # Data Classes
@@ -157,7 +405,11 @@ class Finding:
     match_line:  str         # the exact matching line
     description: str
     remediation: str
-    engine:      str         # "pattern" | "ai" | "both"
+    engine:      str         # "pattern" | "ai" | "yara" | "both"
+    # Classification fields — auto-populated by enrich_finding()
+    owasp:       str = ""    # OWASP classification (web/mobile/api — selected by app_type)
+    cvss_vector: str = ""    # CVSS v3.1 vector string
+    cvss_score:  float = 0.0 # CVSS v3.1 base score
     # AI-added fields
     ai_confirmed:   Optional[str] = None   # yes / no / maybe
     ai_explanation: Optional[str] = None
@@ -326,9 +578,67 @@ def detect_language(filepath: str) -> Optional[str]:
     for lang, exts in LANG_EXTENSIONS.items():
         if ext in exts:
             return lang
+    # dotfiles like .env have no suffix — match by full filename
+    for lang, exts in LANG_EXTENSIONS.items():
+        if name in exts:
+            return lang
     return None
 
-def collect_files(root: str, lang_filter: list = None) -> list[tuple[str, str]]:
+# ─────────────────────────────────────────────
+# App Type Detection
+# ─────────────────────────────────────────────
+# Indicator files for each app type
+_MOBILE_INDICATORS = {
+    "AndroidManifest.xml", "build.gradle", "settings.gradle",
+    "Info.plist", "Podfile", "Podfile.lock",
+    "pubspec.yaml",          # Flutter/Dart
+    "react-native.config.js", "metro.config.js",
+}
+_API_INDICATORS = {
+    "swagger.yaml", "swagger.yml", "swagger.json",
+    "openapi.yaml", "openapi.yml", "openapi.json",
+}
+_MOBILE_DIRS = {"android", "ios", "app/src/main"}
+
+def detect_app_type(root: str, files: list[tuple[str, str]]) -> str:
+    """
+    Auto-detect application type from indicator files and language mix.
+    Returns 'web', 'mobile', or 'api'.
+    Priority: explicit indicators > language heuristic.
+    """
+    # Walk root for indicator files (only top 3 levels)
+    for dirpath, dirs, fnames in os.walk(root):
+        depth = dirpath.replace(root, "").count(os.sep)
+        if depth > 3:
+            dirs[:] = []
+            continue
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        fname_set = {f.lower() for f in fnames}
+        dir_set   = {d.lower() for d in dirs}
+        if any(f.lower() in {i.lower() for i in _MOBILE_INDICATORS} for f in fnames):
+            return "mobile"
+        if any(f.lower() in {i.lower() for i in _API_INDICATORS} for f in fnames):
+            return "api"
+        if any(d in _MOBILE_DIRS for d in dir_set):
+            return "mobile"
+
+    # Language heuristic: count mobile vs web languages
+    lang_counts: dict[str, int] = defaultdict(int)
+    for _, lang in files:
+        lang_counts[lang] += 1
+
+    total = sum(lang_counts.values()) or 1
+    # If dominant languages are Java/Kotlin (no web markup) → likely mobile backend/api
+    pure_backend = sum(lang_counts.get(l, 0) for l in ["java", "go", "ruby"])
+    web_langs    = sum(lang_counts.get(l, 0) for l in ["aspx", "php", "template"])
+    if web_langs > 0:
+        return "web"
+    if pure_backend / total > 0.7 and lang_counts.get("javascript", 0) == 0:
+        return "api"
+    return "web"
+
+
+def collect_files(root: str, lang_filter: list = None, max_size: int = MAX_FILE_SIZE) -> list[tuple[str, str]]:
     """Returns list of (filepath, language)."""
     result = []
     for dirpath, dirs, files in os.walk(root):
@@ -340,7 +650,7 @@ def collect_files(root: str, lang_filter: list = None) -> list[tuple[str, str]]:
                 continue
             if lang_filter and lang not in lang_filter:
                 continue
-            if os.path.getsize(fpath) > MAX_FILE_SIZE:
+            if os.path.getsize(fpath) > max_size:
                 warn(f"Skipping large file: {fpath}")
                 continue
             result.append((fpath, lang))
@@ -356,6 +666,8 @@ FUNC_PATTERNS = {
     "ruby":       re.compile(r'^\s*def\s+\w+', re.M),
     "java":       re.compile(r'(public|private|protected)\s+\w+\s+\w+\s*\(', re.M),
     "go":         re.compile(r'^func\s+', re.M),
+    "aspx":       re.compile(r'(protected|public|private)\s+\w[\w<>\[\]]*\s+\w+\s*\(', re.M),
+    "csharp":     re.compile(r'(protected|public|private|static)\s+\w[\w<>\[\]]*\s+\w+\s*\(', re.M),
 }
 
 def chunk_code(content: str, language: str, max_chars: int = 6000) -> list[str]:
@@ -387,12 +699,48 @@ def chunk_code(content: str, language: str, max_chars: int = 6000) -> list[str]:
     return chunks
 
 # ─────────────────────────────────────────────
+# Comment stripping & line-index helpers
+# ─────────────────────────────────────────────
+def _strip_comments(source: str, language: str) -> str:
+    """Remove single-line and block comments to reduce false positives."""
+    # C-style block comments /* ... */
+    if language in ("csharp", "aspx", "java", "javascript", "go", "php"):
+        source = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), source, flags=re.DOTALL)
+    # Single-line // comments
+    if language in ("csharp", "aspx", "java", "javascript", "go", "php"):
+        source = re.sub(r"//[^\n]*", "", source)
+    # Python / Ruby / config # comments
+    if language in ("python", "ruby", "config", "template"):
+        source = re.sub(r"#[^\n]*", "", source)
+    # HTML/XML/ASPX <!-- ... --> comments
+    if language in ("aspx", "template"):
+        source = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group().count("\n"), source, flags=re.DOTALL)
+    return source
+
+
+def _build_line_index(content: str) -> list[int]:
+    """Return a sorted list of byte offsets where each line starts (0-indexed lines)."""
+    offsets = [0]
+    for m in re.finditer(r"\n", content):
+        offsets.append(m.end())
+    return offsets
+
+
+def _offset_to_lineno(line_idx: list[int], offset: int) -> int:
+    """Convert a character offset to a 1-based line number."""
+    return bisect.bisect_right(line_idx, offset)
+
+
+# ─────────────────────────────────────────────
 # Pattern Engine
 # ─────────────────────────────────────────────
 class PatternEngine:
     def __init__(self, rules: list[Rule]):
         self.rules = rules
         self._compiled: dict[str, re.Pattern] = {}
+        self._by_lang: dict[str, list[Rule]] = defaultdict(list)
+        for r in rules:
+            self._by_lang[r.language].append(r)
 
     def _compile(self, pattern: str, flags: list) -> re.Pattern:
         if pattern not in self._compiled:
@@ -406,20 +754,29 @@ class PatternEngine:
     def scan_file(self, filepath: str, language: str) -> list[Finding]:
         try:
             with open(filepath, encoding="utf-8", errors="replace") as f:
-                content = f.read()
-            lines = content.splitlines()
+                raw = f.read()
+            lines = raw.splitlines()
         except Exception:
             return []
 
+        # Skip binary files — null bytes indicate non-text content
+        if '\x00' in raw[:8192]:
+            return []
+
+        # Strip comments to reduce FP from commented-out code
+        content  = _strip_comments(raw, language)
+        # Build line index once — O(log n) offset→lineno for all rules
+        line_idx = _build_line_index(content)
+
+        # Only iterate rules applicable to this language
+        applicable = (
+            self._by_lang.get("generic", []) +
+            self._by_lang.get(language, [])
+        )
+
         findings = []
-        rel_path = filepath
 
-        for rule in self.rules:
-            # Match rule language
-            if rule.language not in ("generic", language):
-                continue
-
-            # Check all strings
+        for rule in applicable:
             matched: dict[str, bool] = {}
             match_positions: dict[str, list[int]] = {}
 
@@ -428,58 +785,193 @@ class PatternEngine:
                 hits = list(pat.finditer(content))
                 matched[rs.name] = bool(hits)
                 if hits:
-                    # Get line numbers of hits
                     match_positions[rs.name] = [
-                        content[:m.start()].count("\n") + 1
+                        _offset_to_lineno(line_idx, m.start())
                         for m in hits
                     ]
 
             if not eval_condition(rule.condition, matched):
                 continue
 
-            # Determine best line number (first match of any string)
-            all_lines = []
-            for positions in match_positions.values():
-                all_lines.extend(positions)
-            if not all_lines:
+            # Anchor on primary string (s1) for multi-string rules
+            # Secondary strings are context guards, not finding locations
+            primary_name = rule.strings[0].name if rule.strings else None
+            if primary_name and primary_name in match_positions and len(rule.strings) > 1:
+                anchor_lines = match_positions[primary_name]
+            else:
+                anchor_lines = [ln for pos in match_positions.values() for ln in pos]
+
+            if not anchor_lines:
                 continue
-            lineno = min(all_lines)
 
-            # Build snippet (context ±4 lines)
-            start = max(0, lineno - 5)
-            end   = min(len(lines), lineno + 4)
-            snippet_lines = []
-            for i, ln in enumerate(lines[start:end], start=start + 1):
-                marker = ">>" if i == lineno else "  "
-                snippet_lines.append(f"{marker} {i:4d}: {ln}")
-            snippet    = "\n".join(snippet_lines)
-            match_line = lines[lineno - 1] if lineno <= len(lines) else ""
+            seen_lines: set[int] = set()
+            for lineno in sorted(anchor_lines):
+                if lineno in seen_lines:
+                    continue
+                seen_lines.add(lineno)
 
-            findings.append(Finding(
-                rule_id=rule.id,
-                rule_name=rule.name,
-                severity=rule.severity,
-                confidence=rule.confidence,
-                category=rule.category,
-                language=language,
-                filepath=rel_path,
-                line=lineno,
-                snippet=snippet,
-                match_line=match_line.strip(),
-                description=rule.description,
-                remediation=rule.remediation,
-                engine="pattern",
-            ))
+                start = max(0, lineno - 5)
+                end   = min(len(lines), lineno + 4)
+                snippet_lines = []
+                for i, ln in enumerate(lines[start:end], start=start + 1):
+                    marker = ">>" if i == lineno else "  "
+                    snippet_lines.append(f"{marker} {i:4d}: {ln}")
+                snippet    = "\n".join(snippet_lines)
+                match_line = lines[lineno - 1] if lineno <= len(lines) else ""
+
+                findings.append(Finding(
+                    rule_id=rule.id,
+                    rule_name=rule.name,
+                    severity=rule.severity,
+                    confidence=rule.confidence,
+                    category=rule.category,
+                    language=language,
+                    filepath=filepath,
+                    line=lineno,
+                    snippet=snippet,
+                    match_line=match_line.strip(),
+                    description=rule.description,
+                    remediation=rule.remediation,
+                    engine="pattern",
+                ))
 
         return findings
 
-    def scan_all(self, files: list[tuple[str, str]], root: str) -> list[Finding]:
+    def scan_all(self, files: list[tuple[str, str]], root: str,
+                 app_type: str = "web") -> list[Finding]:
         findings = []
         for fpath, lang in files:
             rel = os.path.relpath(fpath, root)
             file_findings = self.scan_file(fpath, lang)
             for f in file_findings:
                 f.filepath = rel
+                enrich_finding(f, app_type)
+            findings.extend(file_findings)
+        return findings
+
+# ─────────────────────────────────────────────
+# YARA Engine
+# ─────────────────────────────────────────────
+# Maps language → list of .yar file paths under rules/
+YARA_LANG_MAP = {
+    "aspx":      ["aspx"],
+    "csharp":    ["aspx"],
+    "php":       ["php"],
+    "generic":   [],
+}
+
+class YaraEngine:
+    def __init__(self, rules_dir: Path):
+        self.rules_dir  = rules_dir
+        self._compiled: dict[str, object] = {}   # lang → compiled yara.Rules
+
+    def _get_rules(self, language: str):
+        """Return compiled YARA rules for a language (cached)."""
+        if language in self._compiled:
+            return self._compiled[language]
+
+        subdirs = YARA_LANG_MAP.get(language, [])
+        yar_files = {}
+        for subdir in subdirs:
+            d = self.rules_dir / subdir
+            if not d.is_dir():
+                continue
+            for f in sorted(d.glob("*.yar")):
+                yar_files[f.stem] = str(f)
+
+        if not yar_files:
+            self._compiled[language] = None
+            return None
+
+        try:
+            compiled = yara.compile(filepaths=yar_files)
+        except Exception as e:
+            warn(f"YARA compile error ({language}): {e}")
+            self._compiled[language] = None
+            return None
+
+        self._compiled[language] = compiled
+        return compiled
+
+    def scan_file(self, filepath: str, language: str) -> list[Finding]:
+        compiled = self._get_rules(language)
+        if compiled is None:
+            return []
+
+        try:
+            with open(filepath, encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            lines = content.splitlines()
+        except Exception:
+            return []
+
+        try:
+            matches = compiled.match(data=content)
+        except Exception:
+            return []
+
+        # Build line index once for all YARA matches on this file
+        line_idx = _build_line_index(content)
+
+        findings = []
+        for match in matches:
+            meta     = match.meta
+            severity = meta.get("severity", "MEDIUM").upper()
+            rule_id  = meta.get("id",   match.rule)
+            name     = meta.get("name", match.rule)
+            desc     = meta.get("description", "")
+            remed    = meta.get("remediation",  "")
+            category = meta.get("category", "")
+            conf     = meta.get("confidence", "MEDIUM").upper()
+
+            # Anchor on primary matched string only — reduces FP from secondary strings
+            primary_inst = match.strings[0] if match.strings else None
+            if primary_inst is not None:
+                if hasattr(primary_inst, "instances"):
+                    offsets = [i.offset for i in primary_inst.instances]
+                else:
+                    offsets = [primary_inst[0]]
+                seen_lines: set[int] = {_offset_to_lineno(line_idx, o) for o in offsets}
+            else:
+                seen_lines = {1}
+
+            for lineno in sorted(seen_lines):
+                start = max(0, lineno - 5)
+                end   = min(len(lines), lineno + 4)
+                snippet_lines = []
+                for i, ln in enumerate(lines[start:end], start=start + 1):
+                    marker = ">>" if i == lineno else "  "
+                    snippet_lines.append(f"{marker} {i:4d}: {ln}")
+                snippet    = "\n".join(snippet_lines)
+                match_line = lines[lineno - 1] if lineno <= len(lines) else ""
+
+                findings.append(Finding(
+                    rule_id=rule_id,
+                    rule_name=name,
+                    severity=severity,
+                    confidence=conf,
+                    category=category,
+                    language=language,
+                    filepath=filepath,
+                    line=lineno,
+                    snippet=snippet,
+                    match_line=match_line.strip(),
+                    description=desc,
+                    remediation=remed,
+                    engine="yara",
+                ))
+
+        return findings
+
+    def scan_all(self, files: list[tuple[str, str]], root: str,
+                 app_type: str = "web") -> list[Finding]:
+        findings = []
+        for fpath, lang in files:
+            rel = os.path.relpath(fpath, root)
+            file_findings = self.scan_file(fpath, lang)
+            for f in file_findings:
+                f.filepath = rel
+                enrich_finding(f, app_type)
             findings.extend(file_findings)
         return findings
 
@@ -761,7 +1253,7 @@ class AIEngine:
         return findings
 
     def scan_all(self, files: list[tuple[str, str]], root: str,
-                 sev_filter: list = None) -> list[Finding]:
+                 sev_filter: list = None, app_type: str = "web") -> list[Finding]:
         findings = []
         for fpath, lang in files:
             rel = os.path.relpath(fpath, root)
@@ -771,6 +1263,8 @@ class AIEngine:
             except Exception:
                 continue
             file_findings = self.scan_file(rel, content, lang)
+            for f in file_findings:
+                enrich_finding(f, app_type)
             findings.extend(file_findings)
         return findings
 
@@ -1054,6 +1548,12 @@ a { color: var(--cyan); }
   text-transform: uppercase; color: var(--text-dim); margin-bottom: 5px;
 }
 .info-val { font-size: 13px; color: var(--text); line-height: 1.6; }
+.remediation-val {
+  font-size: 12px; color: var(--text); line-height: 1.7;
+  white-space: pre-wrap; font-family: 'Consolas','Courier New',monospace;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 4px; padding: 8px 12px; display: block;
+}
 .info-meta {
   display: flex; gap: 8px; flex-wrap: wrap;
   padding-top: 14px; margin-top: 4px;
@@ -1063,6 +1563,84 @@ a { color: var(--cyan); }
   font-size: 11px;
   background: var(--bg); border: 1px solid var(--border);
   color: var(--text-dim); padding: 2px 10px; border-radius: 12px;
+}
+
+/* ── TOC ── */
+.toc-title { margin-top: 24px; }
+.toc {
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: 8px; margin-bottom: 32px; overflow: hidden;
+}
+.toc-row { border-bottom: 1px solid var(--border); }
+.toc-row:last-child { border-bottom: none; }
+.toc-link {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 9px 16px; text-decoration: none; color: var(--text);
+  transition: background 0.1s;
+}
+.toc-link:hover { background: rgba(255,255,255,0.03); }
+.toc-file {
+  font-family: 'Consolas','Courier New',monospace; font-size: 12px;
+  color: var(--cyan); flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.toc-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+.toc-badge {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.5px;
+  padding: 1px 6px; border-radius: 3px; text-transform: uppercase;
+}
+.toc-badge.critical { background: rgba(255,68,68,0.15);   color: var(--critical); }
+.toc-badge.high     { background: rgba(255,140,0,0.15);   color: var(--high); }
+.toc-badge.medium   { background: rgba(227,179,65,0.15);  color: var(--medium); }
+.toc-badge.low      { background: rgba(88,166,255,0.15);  color: var(--low); }
+.toc-badge.info-b   { background: rgba(110,118,129,0.15); color: var(--info); }
+.toc-total { font-size: 10px; color: var(--text-dim); padding: 1px 6px; }
+
+/* ── File group ── */
+.file-group { margin-bottom: 32px; }
+.file-group-header {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-bar); border: 1px solid var(--border);
+  border-radius: 6px 6px 0 0; padding: 10px 16px; margin-bottom: 0;
+  border-bottom: 2px solid var(--purple);
+}
+.file-group-icon { color: var(--text-dim); font-size: 14px; }
+.file-group-name {
+  font-family: 'Consolas','Courier New',monospace; font-size: 13px;
+  color: var(--cyan); font-weight: 600; flex: 1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.file-group-count { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.toc-back {
+  font-size: 10px; color: var(--text-dim); text-decoration: none;
+  padding: 2px 6px; border: 1px solid var(--border); border-radius: 3px;
+  white-space: nowrap;
+}
+.toc-back:hover { color: var(--cyan); }
+.file-group .finding:first-of-type { border-radius: 0; }
+.file-group .finding { border-radius: 0; border-top: none; }
+.file-group .finding:last-child { border-radius: 0 0 6px 6px; }
+
+/* ── CVSS score badge ── */
+.cvss-score {
+  display: inline-block; font-weight: 700; font-size: 13px;
+  padding: 1px 9px; border-radius: 5px; margin-right: 10px;
+  font-family: 'Courier New', monospace;
+}
+.cvss-score.cvss-critical { background: #FFE0E0; color: #C00000; }
+.cvss-score.cvss-high     { background: #FFF3CD; color: #7D4E00; }
+.cvss-score.cvss-medium   { background: #FFF8D0; color: #775500; }
+.cvss-score.cvss-low      { background: #D6EAF8; color: #0A4A8A; }
+.cvss-score.cvss-info     { background: #F2F3F4; color: #555555; }
+.cvss-vector {
+  font-family: 'Courier New', monospace; font-size: 11px;
+  color: var(--text-dim); word-break: break-all;
+}
+
+/* ── OWASP tags ── */
+.owasp-tag {
+  font-size: 12px; color: var(--text);
+  font-weight: 500;
 }
 
 /* ── AI box ── */
@@ -1188,8 +1766,33 @@ a { color: var(--cyan); }
   .info-row     { margin-bottom: 9px; }
   .info-label { font-size: 8.5px; color: #57606a; margin-bottom: 3px; }
   .info-val   { font-size: 9.5px; color: #1b1f26; line-height: 1.5; word-break: break-word; }
+  .remediation-val {
+    font-size: 8px; color: #1b1f26; line-height: 1.5;
+    white-space: pre-wrap; word-break: break-all;
+    background: #f6f8fa !important; border: 1px solid #d0d7de !important;
+    border-radius: 3px; padding: 5px 8px;
+  }
   .info-meta  { gap: 5px; padding-top: 8px; margin-top: 4px; border-top: 1px solid #d0d7de; }
   .meta-tag   { font-size: 8.5px; background: #f6f8fa !important; border: 1px solid #d0d7de !important; color: #57606a !important; padding: 1px 7px; border-radius: 10px; }
+
+  /* CVSS */
+  .cvss-score { font-size: 9px; padding: 1px 5px; border-radius: 3px; margin-right: 6px; }
+  .cvss-vector { font-size: 8px; word-break: break-all; white-space: normal; }
+  .owasp-tag { font-size: 9px; }
+
+  /* TOC — hide in PDF (not useful in print) */
+  .toc-title, .toc { display: none !important; }
+
+  /* File group header */
+  .file-group { margin-bottom: 14px; break-inside: avoid; }
+  .file-group-header {
+    background: #eaeef2 !important; border: 1px solid #d0d7de !important;
+    border-bottom: 2px solid #6e40c9 !important;
+    padding: 6px 10px; border-radius: 4px 4px 0 0;
+  }
+  .file-group-name { font-size: 9.5px; color: #0550ae; }
+  .file-group-count { font-size: 8px; color: #57606a; }
+  .toc-back { display: none; }
 
   /* AI box */
   .ai-box { background: #fbefff !important; border: 1px solid #d2a8ff !important; padding: 8px 10px; margin-top: 8px; }
@@ -1202,7 +1805,7 @@ a { color: var(--cyan); }
 }
 </style>
 </head>
-<body>
+<body id="top">
 
 <div class="header">
   <div class="header-brand">SCscan v.1</div>
@@ -1241,71 +1844,119 @@ a { color: var(--cyan); }
     <div class="scan-info-item"><span class="label">Files scanned: </span><span class="value">{{ meta.files_scanned }}</span></div>
     <div class="scan-info-item"><span class="label">Rules loaded: </span><span class="value">{{ meta.rules_loaded }}</span></div>
     <div class="scan-info-item"><span class="label">Total findings: </span><span class="value">{{ meta.total_findings }}</span></div>
+    <div class="scan-info-item"><span class="label">App type: </span><span class="value">{{ meta.app_type }} / {{ meta.owasp_label }}</span></div>
     {% if meta.ai_provider %}
     <div class="scan-info-item"><span class="label">AI provider: </span><span class="value">{{ meta.ai_provider }} / {{ meta.ai_model }}</span></div>
     {% endif %}
   </div>
 
-  {% if findings %}
-  <div class="section-title">Findings ({{ findings | length }})</div>
+  {% if grouped_files %}
 
-  {% for f in findings %}
-  <div class="finding {{ f.severity | lower }}">
+  <!-- ── Table of Contents ── -->
+  <div class="section-title toc-title">&#9776; Table of Contents</div>
+  <div class="toc">
+    {% for filepath, flist in grouped_files %}
+    {% set sc = file_sev_counts[filepath] %}
+    <div class="toc-row">
+      <a class="toc-link" href="#file-{{ loop.index }}">
+        <span class="toc-file">{{ filepath }}</span>
+        <span class="toc-badges">
+          {% if sc.get('CRITICAL', 0) %}<span class="toc-badge critical">{{ sc['CRITICAL'] }} CRIT</span>{% endif %}
+          {% if sc.get('HIGH', 0) %}<span class="toc-badge high">{{ sc['HIGH'] }} HIGH</span>{% endif %}
+          {% if sc.get('MEDIUM', 0) %}<span class="toc-badge medium">{{ sc['MEDIUM'] }} MED</span>{% endif %}
+          {% if sc.get('LOW', 0) %}<span class="toc-badge low">{{ sc['LOW'] }} LOW</span>{% endif %}
+          {% if sc.get('INFO', 0) %}<span class="toc-badge info-b">{{ sc['INFO'] }} INFO</span>{% endif %}
+          <span class="toc-total">{{ flist | length }} total</span>
+        </span>
+      </a>
+    </div>
+    {% endfor %}
+  </div>
 
-    <!-- ── Card header ── -->
-    <div class="finding-header" onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none'">
-      <span class="badge {{ f.severity | lower }}">{{ f.severity }}</span>
-      <span class="badge engine-{{ f.engine }}">{{ f.engine }}</span>
-      <span class="finding-title">{{ f.rule_name }}</span>
-      <span class="finding-file">{{ f.filepath }}:{{ f.line }}</span>
-      <span class="finding-id">{{ f.rule_id }}</span>
+  <!-- ── Findings grouped by file ── -->
+  {% for filepath, flist in grouped_files %}
+  <div class="file-group" id="file-{{ loop.index }}">
+    <div class="file-group-header">
+      <span class="file-group-icon">&#128196;</span>
+      <span class="file-group-name">{{ filepath }}</span>
+      <span class="file-group-count">{{ flist | length }} finding{% if flist | length != 1 %}s{% endif %}</span>
+      <a class="toc-back" href="#top">&#8593; top</a>
     </div>
 
-    <!-- ── Card body ── -->
-    <div class="finding-body">
+    {% for f in flist %}
+    <div class="finding {{ f.severity | lower }}" id="f-{{ f.rule_id | replace('.','_') }}-{{ loop.index }}">
 
-      <!-- Code viewer -->
-      <div class="code-viewer">
-        <div class="code-viewer-bar">
-          <span class="lang-badge">{{ f.language }}</span>
-          <span class="code-path">{{ f.filepath }} &nbsp;·&nbsp; Line {{ f.line }}</span>
-        </div>
-        <pre class="code-pre"><code class="code-content">{{ f.snippet | highlight(f.language) | safe }}</code></pre>
+      <!-- ── Card header ── -->
+      <div class="finding-header" onclick="var b=this.nextElementSibling;b.style.display=b.style.display==='none'?'block':'none'">
+        <span class="badge {{ f.severity | lower }}">{{ f.severity }}</span>
+        <span class="badge engine-{{ f.engine }}">{{ f.engine }}</span>
+        <span class="finding-title">{{ f.rule_name }}</span>
+        <span class="finding-file">Line {{ f.line }}</span>
+        <span class="finding-id">{{ f.rule_id }}</span>
       </div>
 
-      <!-- Info section -->
-      <div class="info-section">
-        <div class="info-row">
-          <div class="info-label">Description</div>
-          <div class="info-val">{{ f.description }}</div>
-        </div>
-        <div class="info-row">
-          <div class="info-label">Remediation</div>
-          <div class="info-val">{{ f.remediation }}</div>
-        </div>
-        <div class="info-meta">
-          <span class="meta-tag">{{ f.category }}</span>
-          <span class="meta-tag">{{ f.language }}</span>
-          <span class="meta-tag">Confidence: {{ f.confidence }}</span>
+      <!-- ── Card body ── -->
+      <div class="finding-body">
+
+        <!-- Code viewer -->
+        <div class="code-viewer">
+          <div class="code-viewer-bar">
+            <span class="lang-badge">{{ f.language }}</span>
+            <span class="code-path">{{ f.filepath }} &nbsp;·&nbsp; Line {{ f.line }}</span>
+          </div>
+          <pre class="code-pre"><code class="code-content">{{ f.snippet | highlight(f.language) | safe }}</code></pre>
         </div>
 
-        {% if f.ai_explanation %}
-        <div class="ai-box">
-          <div class="ai-box-title">&#9733; AI Analysis</div>
-          <div class="ai-row"><div class="ai-lbl">Confirmed</div><div class="ai-val">{{ f.ai_confirmed | upper }}</div></div>
-          {% if f.ai_impact %}
-          <div class="ai-row"><div class="ai-lbl">Impact</div><div class="ai-val">{{ f.ai_impact }}</div></div>
-          {% endif %}
-          {% if f.ai_fix and f.ai_fix != f.remediation %}
-          <div class="ai-row"><div class="ai-lbl">Suggested Fix</div><div class="ai-val">{{ f.ai_fix }}</div></div>
-          {% endif %}
-          <div class="ai-row"><div class="ai-lbl">False Positive Chance</div><div class="ai-val">{{ f.ai_fp_chance | upper }}</div></div>
-        </div>
-        {% endif %}
+        <!-- Info section -->
+        <div class="info-section">
+          <div class="info-row">
+            <div class="info-label">Description</div>
+            <div class="info-val">{{ f.description }}</div>
+          </div>
+          <div class="info-row">
+            <div class="info-label">Remediation</div>
+            <div class="info-val remediation-val">{{ f.remediation }}</div>
+          </div>
 
-      </div><!-- /info-section -->
-    </div><!-- /finding-body -->
-  </div><!-- /finding -->
+          <!-- CVSS + OWASP classification row -->
+          <div class="info-row">
+            <div class="info-label">CVSS v3.1</div>
+            <div class="info-val">
+              <span class="cvss-score cvss-{{ f.severity | lower }}">{{ "%.1f"|format(f.cvss_score) }}</span>
+              <span class="cvss-vector">{{ f.cvss_vector }}</span>
+            </div>
+          </div>
+          <div class="info-row">
+            <div class="info-label">{{ meta.owasp_label }}</div>
+            <div class="info-val owasp-tag">{{ f.owasp }}</div>
+          </div>
+
+          <div class="info-meta">
+            <span class="meta-tag">{{ f.category }}</span>
+            <span class="meta-tag">{{ f.language }}</span>
+            <span class="meta-tag">Confidence: {{ f.confidence }}</span>
+          </div>
+
+          {% if f.ai_explanation %}
+          <div class="ai-box">
+            <div class="ai-box-title">&#9733; AI Analysis</div>
+            <div class="ai-row"><div class="ai-lbl">Confirmed</div><div class="ai-val">{{ f.ai_confirmed | upper }}</div></div>
+            {% if f.ai_impact %}
+            <div class="ai-row"><div class="ai-lbl">Impact</div><div class="ai-val">{{ f.ai_impact }}</div></div>
+            {% endif %}
+            {% if f.ai_fix and f.ai_fix != f.remediation %}
+            <div class="ai-row"><div class="ai-lbl">Suggested Fix</div><div class="ai-val">{{ f.ai_fix }}</div></div>
+            {% endif %}
+            <div class="ai-row"><div class="ai-lbl">False Positive Chance</div><div class="ai-val">{{ f.ai_fp_chance | upper }}</div></div>
+          </div>
+          {% endif %}
+
+        </div><!-- /info-section -->
+      </div><!-- /finding-body -->
+    </div><!-- /finding -->
+    {% endfor %}
+
+  </div><!-- /file-group -->
   {% endfor %}
 
   {% else %}
@@ -1337,17 +1988,27 @@ class ReportGenerator:
         for sev in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"):
             counts.setdefault(sev, 0)
 
-        # Sort findings by severity
-        sorted_findings = sorted(
-            findings,
-            key=lambda f: (SEV_ORDER.get(f.severity, 9), f.filepath, f.line)
-        )
+        # Group findings by file, sorted by severity within each file
+        grouped_by_file: dict = {}
+        for f in sorted(findings, key=lambda x: (x.filepath, SEV_ORDER.get(x.severity, 9), x.line)):
+            grouped_by_file.setdefault(f.filepath, []).append(f)
+        grouped_files = list(grouped_by_file.items())
+
+        # Per-file severity counts for TOC badges
+        file_sev_counts = {}
+        for fp, flist in grouped_files:
+            sc = defaultdict(int)
+            for fx in flist:
+                sc[fx.severity] += 1
+            file_sev_counts[fp] = dict(sc)
 
         env = Environment(autoescape=False)
         env.filters['highlight'] = highlight_snippet
         tmpl = env.from_string(HTML_TEMPLATE)
         html = tmpl.render(
-            findings=sorted_findings,
+            findings=findings,
+            grouped_files=grouped_files,
+            file_sev_counts=file_sev_counts,
             meta=meta,
             counts=dict(counts),
         )
@@ -1438,22 +2099,25 @@ class ReportGenerator:
         ws1.title = "Findings"
 
         COLS = [
-            ("#",             4),
-            ("Rule ID",       18),
-            ("Vulnerability", 36),
-            ("Severity",      12),
-            ("Confidence",    12),
-            ("Category",      20),
-            ("Language",      12),
-            ("File",          42),
-            ("Line",           7),
+            ("#",              4),
+            ("Rule ID",        18),
+            ("Vulnerability",  36),
+            ("Severity",       12),
+            ("CVSS Score",     11),
+            ("CVSS Vector",    40),
+            ("Confidence",     12),
+            ("Category",       20),
+            (meta.get("owasp_label", "OWASP"), 40),
+            ("Language",       12),
+            ("File",           42),
+            ("Line",            7),
             ("Vulnerable Code", 52),
-            ("Description",   60),
-            ("Remediation",   60),
-            ("Engine",        10),
-            ("AI Confirmed",  13),
-            ("AI Impact",     40),
-            ("AI FP Chance",  13),
+            ("Description",    60),
+            ("Remediation",    60),
+            ("Engine",         10),
+            ("AI Confirmed",   13),
+            ("AI Impact",      40),
+            ("AI FP Chance",   13),
         ]
         for ci, (name, w) in enumerate(COLS, 1):
             hdr_cell(ws1, 1, ci, name, w)
@@ -1465,14 +2129,26 @@ class ReportGenerator:
         wrap_top = Alignment(wrap_text=True, vertical="top")
         center_v = Alignment(vertical="center")
 
+        # CVSS score colour fills (independent of row severity colour)
+        _CVSS_CLR = {
+            "CRITICAL": ("FFFDDDDD", "FFC00000"),
+            "HIGH":     ("FFFFF3CD", "FF7D4E00"),
+            "MEDIUM":   ("FFFFF8D0", "FF775500"),
+            "LOW":      ("FFD6EAF8", "FF0A4A8A"),
+            "INFO":     ("FFF2F3F4", "FF555555"),
+        }
+
         for ri, f in enumerate(sorted_f, 2):
             row_data = [
                 ri - 1,
                 _clean(f.rule_id),
                 _clean(f.rule_name),
                 _clean(f.severity),
+                f.cvss_score,
+                _clean(f.cvss_vector),
                 _clean(f.confidence),
                 _clean(f.category),
+                _clean(f.owasp),
                 _clean(f.language),
                 _clean(f.filepath),
                 f.line,
@@ -1485,24 +2161,38 @@ class ReportGenerator:
                 _clean(f.ai_fp_chance or ""),
             ]
             fill = sev_fill(f.severity)
+            cvss_bg, cvss_fg = _CVSS_CLR.get(f.severity, _CVSS_CLR["INFO"])
             for ci, val in enumerate(row_data, 1):
                 c = ws1.cell(row=ri, column=ci, value=val)
                 c.fill = fill
-                if ci in (10,):          # Vulnerable Code — monospace
+                if ci == 5:              # CVSS Score — bold coloured number
+                    c.fill = PatternFill("solid", fgColor=cvss_bg)
+                    c.font = Font(size=9, bold=True, color=cvss_fg,
+                                  name="Calibri")
+                    c.alignment = Alignment(horizontal="center",
+                                            vertical="center")
+                elif ci == 6:            # CVSS Vector — monospace small
+                    c.font = Font(name="Courier New", size=8,
+                                  color="FF444444")
+                    c.alignment = wrap_top
+                elif ci == 9:            # OWASP column
+                    c.font = Font(size=9, color="FF0A4A8A", bold=True)
+                    c.alignment = wrap_top
+                elif ci == 13:           # Vulnerable Code — monospace
                     c.font = Font(name="Courier New", size=8,
                                   color=sev_font(f.severity).color)
                     c.alignment = wrap_top
-                elif ci in (11, 12, 15): # Description / Remediation / AI Impact
+                elif ci in (14, 15, 18): # Description / Remediation / AI Impact
                     c.font = Font(size=9, color="FF222222")
                     c.alignment = wrap_top
-                elif ci == 3:            # Vulnerability name — slightly larger
+                elif ci == 3:            # Vulnerability name
                     c.font = Font(size=9, bold=True,
                                   color=sev_font(f.severity).color)
                     c.alignment = wrap_top
                 else:
                     c.font = sev_font(f.severity)
                     c.alignment = center_v
-            ws1.row_dimensions[ri].height = 55
+            ws1.row_dimensions[ri].height = 60
 
         # ════════════════════════════════════════════════════════════════════
         # Sheet 2 — Summary
@@ -1682,6 +2372,415 @@ class ReportGenerator:
         except Exception as e:
             err(f"Excel export failed: {e}")
 
+    def to_docx(self, findings: list, meta: dict, output: str):
+        """Export a Word (.docx) report — cover + exec summary + findings."""
+        if not HAS_DOCX:
+            err("python-docx not installed. Run: pip install python-docx")
+            return
+        if not HAS_MATPLOTLIB:
+            err("matplotlib not installed. Run: pip install matplotlib")
+            return
+
+        import io, re as _re
+        import matplotlib; matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import matplotlib.patches as mpatches
+        import numpy as np
+        from docx import Document
+        from docx.shared import Inches, Pt, Cm, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.oxml.ns import qn
+        from docx.oxml import OxmlElement
+
+        # ── helpers ───────────────────────────────────────────────────────────
+        _BAD = _re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+        def _c(v): return _BAD.sub('', v) if isinstance(v, str) else str(v or '')
+
+        def _bg(cell, hex6):
+            shd = OxmlElement('w:shd')
+            shd.set(qn('w:val'), 'clear'); shd.set(qn('w:color'), 'auto')
+            shd.set(qn('w:fill'), hex6.lstrip('#'))
+            cell._tc.get_or_add_tcPr().append(shd)
+
+        def _pad(cell, t=80, r=120, b=80, l=120):
+            tcMar = OxmlElement('w:tcMar')
+            for side, v in (('top',t),('right',r),('bottom',b),('left',l)):
+                el = OxmlElement(f'w:{side}')
+                el.set(qn('w:w'), str(v)); el.set(qn('w:type'), 'dxa')
+                tcMar.append(el)
+            cell._tc.get_or_add_tcPr().append(tcMar)
+
+        def _border(cell, color='E0E0E0', sz='4'):
+            tcB = OxmlElement('w:tcBorders')
+            for s in ('top','left','bottom','right'):
+                el = OxmlElement(f'w:{s}')
+                el.set(qn('w:val'),'single'); el.set(qn('w:sz'),sz)
+                el.set(qn('w:space'),'0'); el.set(qn('w:color'), color.lstrip('#'))
+                tcB.append(el)
+            cell._tc.get_or_add_tcPr().append(tcB)
+
+        def _col_width(table, ci, cm):
+            twips = int(cm * 567)          # 1 cm = 567 twips
+            for row in table.rows:
+                tc = row.cells[ci]._tc
+                tcW = OxmlElement('w:tcW')
+                tcW.set(qn('w:w'), str(twips)); tcW.set(qn('w:type'), 'dxa')
+                tc.get_or_add_tcPr().append(tcW)
+
+        def _run(para, text, pt=10, bold=False, color=None, mono=False, italic=False):
+            r = para.add_run(text)
+            r.font.size = Pt(pt); r.font.bold = bold; r.font.italic = italic
+            if color: r.font.color.rgb = color
+            if mono:  r.font.name = 'Courier New'
+            return r
+
+        def _para(doc, space_before=0, space_after=0, indent=0):
+            p = doc.add_paragraph()
+            pf = p.paragraph_format
+            pf.space_before = Pt(space_before)
+            pf.space_after  = Pt(space_after)
+            if indent: pf.left_indent = Cm(indent)
+            return p
+
+        def _section_title(doc, text, color_rgb, border_hex='5B21B6'):
+            """Underlined section heading — no Word heading style."""
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(14)
+            p.paragraph_format.space_after  = Pt(6)
+            r = p.add_run(text)
+            r.font.size = Pt(13); r.font.bold = True
+            r.font.color.rgb = color_rgb
+            # bottom border via pPr/pBdr
+            pPr  = p._p.get_or_add_pPr()
+            pBdr = OxmlElement('w:pBdr')
+            bot  = OxmlElement('w:bottom')
+            bot.set(qn('w:val'),'single'); bot.set(qn('w:sz'),'6')
+            bot.set(qn('w:space'),'4')
+            bot.set(qn('w:color'), border_hex.lstrip('#'))
+            pBdr.append(bot); pPr.append(pBdr)
+            return p
+
+        # ── colours ───────────────────────────────────────────────────────────
+        SEV_HEX = {'CRITICAL':'B91C1C','HIGH':'C2710C','MEDIUM':'A16207',
+                   'LOW':'1D4ED8','INFO':'4B5563'}
+        SEV_LIGHT = {'CRITICAL':'FEF2F2','HIGH':'FFF7ED','MEDIUM':'FEFCE8',
+                     'LOW':'EFF6FF','INFO':'F9FAFB'}
+        SEV_RGB = {
+            'CRITICAL':RGBColor(0xB9,0x1C,0x1C), 'HIGH':RGBColor(0xC2,0x71,0x0C),
+            'MEDIUM':RGBColor(0xA1,0x62,0x07),   'LOW':RGBColor(0x1D,0x4E,0xD8),
+            'INFO':RGBColor(0x4B,0x55,0x63),
+        }
+        PUR   = RGBColor(0x5B,0x21,0xB6)
+        DARK  = RGBColor(0x1C,0x1C,0x2E)
+        WHITE = RGBColor(0xFF,0xFF,0xFF)
+        GREY  = RGBColor(0x6B,0x72,0x80)
+
+        # ── data ─────────────────────────────────────────────────────────────
+        sev_order = {'CRITICAL':0,'HIGH':1,'MEDIUM':2,'LOW':3,'INFO':4}
+        sf = sorted(findings, key=lambda f:(sev_order.get(f.severity,9), f.filepath, f.line))
+        cnt = defaultdict(int)
+        for f in sf: cnt[f.severity] += 1
+        total = len(sf) or 1
+        cat_cnt = defaultdict(int)
+        for f in sf: cat_cnt[f.category] += 1
+
+        # ── charts ────────────────────────────────────────────────────────────
+        def _donut():
+            sevs  = [s for s in ['CRITICAL','HIGH','MEDIUM','LOW','INFO'] if cnt.get(s,0)>0]
+            vals  = [cnt[s] for s in sevs]
+            cols  = ['#'+SEV_HEX[s] for s in sevs]
+            fig, ax = plt.subplots(figsize=(3.8,3.4), facecolor='white')
+            ax.pie(vals, colors=cols, startangle=90,
+                   wedgeprops=dict(width=0.46, edgecolor='white', linewidth=2.5))
+            ax.text(0, 0.1, str(len(sf)), ha='center', va='center',
+                    fontsize=19, fontweight='bold', color='#1C1C2E', fontfamily='DejaVu Sans')
+            ax.text(0,-0.18,'findings', ha='center', va='center',
+                    fontsize=8, color='#6B7280')
+            patches = [mpatches.Patch(color=c, label=f'{s}  {v}')
+                       for s,v,c in zip(sevs,vals,cols)]
+            ax.legend(handles=patches, loc='lower center',
+                      bbox_to_anchor=(0.5,-0.16), ncol=2, frameon=False, fontsize=7.5)
+            ax.set_title('Severity', fontsize=9, fontweight='bold',
+                         color='#1C1C2E', pad=6)
+            fig.subplots_adjust(bottom=0.2, top=0.92)
+            buf = io.BytesIO()
+            fig.savefig(buf, format='png', dpi=160, bbox_inches='tight', facecolor='white')
+            plt.close(fig); buf.seek(0); return buf
+
+        def _hbar_cat():
+            items = sorted(cat_cnt.items(), key=lambda x:-x[1])[:7]
+            if not items: return io.BytesIO()
+            labels = [x[0].replace('_',' ').title() for x in items]
+            vals   = [x[1] for x in items]
+            purples = ['#5B21B6','#6D28D9','#7C3AED','#8B5CF6','#A78BFA','#C4B5FD','#DDD6FE']
+            fig, ax = plt.subplots(figsize=(4.2,3.0), facecolor='white')
+            bars = ax.barh(labels[::-1], vals[::-1], color=purples[:len(vals)],
+                           edgecolor='white', linewidth=0.4, height=0.52)
+            maxv = max(vals) if vals else 1
+            for bar, v in zip(bars, vals[::-1]):
+                ax.text(bar.get_width()+maxv*0.03, bar.get_y()+bar.get_height()/2,
+                        str(v), va='center', fontsize=8, fontweight='bold', color='#374151')
+            ax.set_xlim(0, maxv*1.3)
+            ax.set_title('Categories', fontsize=9, fontweight='bold', color='#1C1C2E', pad=6)
+            ax.spines['top'].set_visible(False); ax.spines['right'].set_visible(False)
+            ax.tick_params(axis='both', labelsize=7.5, colors='#6B7280')
+            ax.set_xlabel('', fontsize=0)
+            fig.tight_layout(pad=1.0)
+            buf = io.BytesIO()
+            fig.savefig(buf, format='png', dpi=160, bbox_inches='tight', facecolor='white')
+            plt.close(fig); buf.seek(0); return buf
+
+        def _hbar_files():
+            fd = defaultdict(lambda: defaultdict(int))
+            for f in sf: fd[f.filepath][f.severity] += 1
+            top = sorted(fd.items(), key=lambda x:-sum(x[1].values()))[:9]
+            if not top: return io.BytesIO()
+            labels = [t[0].split('/')[-1][:30] for t in top]
+            sevs   = ['CRITICAL','HIGH','MEDIUM','LOW','INFO']
+            cols   = ['#B91C1C','#C2710C','#A16207','#1D4ED8','#9CA3AF']
+            fig, ax = plt.subplots(figsize=(6.5,3.0), facecolor='white')
+            bot = np.zeros(len(top))
+            for sv, col in zip(sevs, cols):
+                v = np.array([t[1].get(sv,0) for t in top], float)
+                if v.sum()==0: continue
+                ax.barh(labels[::-1], v[::-1], left=bot[::-1], color=col,
+                        edgecolor='white', linewidth=0.4, height=0.52, label=sv)
+                bot += v
+            ax.set_title('Findings per File', fontsize=9, fontweight='bold', color='#1C1C2E', pad=6)
+            ax.legend(loc='lower right', fontsize=7, framealpha=0.9, edgecolor='#E5E7EB')
+            ax.spines['top'].set_visible(False); ax.spines['right'].set_visible(False)
+            ax.tick_params(axis='both', labelsize=7.5, colors='#6B7280')
+            fig.tight_layout(pad=1.0)
+            buf = io.BytesIO()
+            fig.savefig(buf, format='png', dpi=160, bbox_inches='tight', facecolor='white')
+            plt.close(fig); buf.seek(0); return buf
+
+        # ═══════════════════════════════════════════════════════════════════════
+        # DOCUMENT
+        # ═══════════════════════════════════════════════════════════════════════
+        doc = Document()
+        for sec in doc.sections:
+            sec.page_width=Cm(21); sec.page_height=Cm(29.7)
+            sec.top_margin=Cm(2.2); sec.bottom_margin=Cm(2.2)
+            sec.left_margin=Cm(2.5); sec.right_margin=Cm(2.5)
+        ns = doc.styles['Normal']
+        ns.font.name='Calibri'; ns.font.size=Pt(10)
+        ns.paragraph_format.space_before=Pt(0); ns.paragraph_format.space_after=Pt(0)
+
+        # ════════════════════════════════════════════════════════════════════
+        # PAGE 1 — COVER
+        # ════════════════════════════════════════════════════════════════════
+
+        # Dark banner — 1×1 table
+        bt = doc.add_table(1,1); bt.alignment = WD_TABLE_ALIGNMENT.CENTER
+        bc = bt.cell(0,0)
+        _bg(bc, '1C1C2E'); _pad(bc, 320,200,280,200)
+        for txt, pt, bold, col in [
+            ('SCscan',       34, True,  RGBColor(0x7C,0x3A,0xED)),
+            ('Security Assessment Report', 15, False, WHITE),
+            ('SiberCat Static Analysis  ·  v1.0.0', 8.5, False, RGBColor(0xA0,0xA0,0xC0)),
+        ]:
+            p = bc.add_paragraph() if bc.paragraphs else bc.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before=Pt(0); p.paragraph_format.space_after=Pt(3)
+            _run(p, txt, pt, bold, col)
+
+        # gap
+        _para(doc, space_after=6)
+
+        # ── Scan info — 2-col key/value table ────────────────────────────────
+        info_rows = [
+            ('Target',        _c(str(meta.get('target','')))[:70]),
+            ('Date',          _c(str(meta.get('date','')))),
+            ('Engine',        _c(str(meta.get('engine',''))).upper()),
+            ('Files scanned', str(meta.get('files_scanned',''))),
+            ('Rules loaded',  str(meta.get('rules_loaded',''))),
+            ('Scan time',     f"{meta.get('scan_time','')}s"),
+        ]
+        it = doc.add_table(len(info_rows),2)
+        it.alignment = WD_TABLE_ALIGNMENT.LEFT
+        _col_width(it, 0, 3.8); _col_width(it, 1, 12.4)
+        for ri,(k,v) in enumerate(info_rows):
+            kc = it.cell(ri,0); vc = it.cell(ri,1)
+            _bg(kc, 'F3F0FF'); _bg(vc, 'FAFAFA' if ri%2==0 else 'FFFFFF')
+            _pad(kc,60,100,60,100); _pad(vc,60,100,60,100)
+            _border(kc,'E5E7EB'); _border(vc,'E5E7EB')
+            kp=kc.paragraphs[0]; kp.paragraph_format.space_before=Pt(0); kp.paragraph_format.space_after=Pt(0)
+            _run(kp,k,8.5,True,PUR)
+            vp=vc.paragraphs[0]; vp.paragraph_format.space_before=Pt(0); vp.paragraph_format.space_after=Pt(0)
+            _run(vp,v,9,False,DARK)
+
+        _para(doc, space_after=8)
+
+        # ── Risk cards: 4-column, 2 rows (number + label) ─────────────────────
+        # Use 1 row, stack number+label inside same cell via two paragraphs
+        ct = doc.add_table(1,4); ct.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _col_width(ct,0,4.0); _col_width(ct,1,4.0)
+        _col_width(ct,2,4.0); _col_width(ct,3,4.0)
+        for ci, sev in enumerate(['CRITICAL','HIGH','MEDIUM','LOW']):
+            cell = ct.cell(0,ci)
+            _bg(cell, SEV_HEX[sev]); _pad(cell,140,80,120,80)
+            _border(cell, 'FFFFFF', '8')
+            np_ = cell.paragraphs[0]
+            np_.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            np_.paragraph_format.space_before=Pt(0); np_.paragraph_format.space_after=Pt(4)
+            _run(np_, str(cnt.get(sev,0)), 28, True, WHITE)
+            lp = cell.add_paragraph()
+            lp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            lp.paragraph_format.space_before=Pt(0); lp.paragraph_format.space_after=Pt(0)
+            _run(lp, sev, 8, True, WHITE)
+
+        doc.add_page_break()
+
+        # ════════════════════════════════════════════════════════════════════
+        # PAGE 2 — EXECUTIVE SUMMARY
+        # ════════════════════════════════════════════════════════════════════
+        _section_title(doc, 'Executive Summary', PUR)
+
+        # Narrative
+        crit=cnt.get('CRITICAL',0); high=cnt.get('HIGH',0)
+        narr = (f"Static analysis of {meta.get('target','target')} completed in "
+                f"{meta.get('scan_time','')}s identified {len(sf)} finding(s) across "
+                f"{meta.get('files_scanned',0)} file(s) using {meta.get('rules_loaded',0)} rules.")
+        if crit: narr += f" {crit} CRITICAL finding(s) require immediate action."
+        if high:  narr += f" {high} HIGH severity finding(s) need remediation within 7 days."
+        np3 = _para(doc, space_before=2, space_after=12)
+        _run(np3, narr, 10, False, DARK)
+
+        # Charts row: donut + category bar side by side
+        d_buf = _donut(); c_buf = _hbar_cat()
+        chart_t = doc.add_table(1,2); chart_t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _col_width(chart_t, 0, 8.2); _col_width(chart_t, 1, 8.2)
+        for cell, buf, w in [(chart_t.cell(0,0), d_buf, Inches(3.0)),
+                              (chart_t.cell(0,1), c_buf, Inches(3.3))]:
+            _pad(cell,0,40,0,40)
+            p = cell.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before=Pt(0); p.paragraph_format.space_after=Pt(0)
+            if buf.getbuffer().nbytes > 0:
+                p.add_run().add_picture(buf, width=w)
+
+        _para(doc, space_after=8)
+
+        # File bar — full width
+        f_buf = _hbar_files()
+        if f_buf.getbuffer().nbytes > 0:
+            fp = _para(doc, space_after=10)
+            fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            fp.add_run().add_picture(f_buf, width=Inches(6.3))
+
+        # ── Risk table ────────────────────────────────────────────────────────
+        _section_title(doc, 'Risk Summary', PUR)
+        SLA = {'CRITICAL':'Immediate action','HIGH':'Within 7 days',
+               'MEDIUM':'Within 30 days','LOW':'Best practice','INFO':'Informational'}
+
+        rt = doc.add_table(6,4); rt.alignment = WD_TABLE_ALIGNMENT.LEFT
+        _col_width(rt,0,3.5); _col_width(rt,1,2.0); _col_width(rt,2,2.5); _col_width(rt,3,8.5)
+
+        # header
+        for ci,(h,al) in enumerate([('Severity',WD_ALIGN_PARAGRAPH.LEFT),('Count',WD_ALIGN_PARAGRAPH.CENTER),
+                                     ('%',WD_ALIGN_PARAGRAPH.CENTER),('SLA',WD_ALIGN_PARAGRAPH.LEFT)]):
+            cell=rt.cell(0,ci); _bg(cell,'1C1C2E'); _pad(cell,70,110,70,110); _border(cell,'FFFFFF','4')
+            p=cell.paragraphs[0]; p.alignment=al
+            p.paragraph_format.space_before=Pt(0); p.paragraph_format.space_after=Pt(0)
+            _run(p,h,8.5,True,WHITE)
+
+        for ri,sev in enumerate(['CRITICAL','HIGH','MEDIUM','LOW','INFO'],1):
+            c=cnt.get(sev,0); pct=f"{c/total*100:.1f}%"
+            bg = SEV_HEX[sev] if c>0 else 'F9FAFB'
+            tc = WHITE if c>0 else GREY
+            for ci,(val,al) in enumerate([
+                (sev, WD_ALIGN_PARAGRAPH.LEFT),(str(c),WD_ALIGN_PARAGRAPH.CENTER),
+                (pct, WD_ALIGN_PARAGRAPH.CENTER),(SLA[sev],WD_ALIGN_PARAGRAPH.LEFT)
+            ]):
+                cell=rt.cell(ri,ci); _bg(cell,bg); _pad(cell,70,110,70,110)
+                _border(cell,'FFFFFF' if c>0 else 'E5E7EB','4')
+                p=cell.paragraphs[0]; p.alignment=al
+                p.paragraph_format.space_before=Pt(0); p.paragraph_format.space_after=Pt(0)
+                _run(p,val,8.5,ci==0,tc)
+
+        doc.add_page_break()
+
+        # ════════════════════════════════════════════════════════════════════
+        # PAGE 3+ — FINDINGS
+        # ════════════════════════════════════════════════════════════════════
+        _section_title(doc, f'Detailed Findings  ({len(sf)} total)', PUR)
+
+        if not sf:
+            _run(_para(doc,space_after=6), 'No findings.', 10, False, GREY)
+        else:
+            for idx, f in enumerate(sf, 1):
+                h6  = SEV_HEX.get(f.severity, '4B5563')
+                sev_rgb = SEV_RGB.get(f.severity, GREY)
+                lt  = SEV_LIGHT.get(f.severity, 'F9FAFB')
+
+                # [1] Title bar — coloured 1-row 2-col table
+                tt = doc.add_table(1,2); tt.alignment = WD_TABLE_ALIGNMENT.LEFT
+                _col_width(tt,0,13.0); _col_width(tt,1,3.5)
+
+                lc=tt.cell(0,0); _bg(lc,h6); _pad(lc,90,120,90,120); _border(lc,'FFFFFF','0')
+                lp=lc.paragraphs[0]; lp.paragraph_format.space_before=Pt(0); lp.paragraph_format.space_after=Pt(0)
+                _run(lp,f'#{idx}  ',9,True,WHITE)
+                _run(lp,_c(f.rule_name),9.5,True,WHITE)
+
+                rc=tt.cell(0,1); _bg(rc,h6); _pad(rc,90,120,90,120); _border(rc,'FFFFFF','0')
+                rp=rc.paragraphs[0]; rp.alignment=WD_ALIGN_PARAGRAPH.RIGHT
+                rp.paragraph_format.space_before=Pt(0); rp.paragraph_format.space_after=Pt(0)
+                _run(rp,f.severity,8.5,True,WHITE)
+
+                # [2] Metadata — clean 2-col key/value, no merging
+                rows = [
+                    ('Rule ID',     _c(f.rule_id)),
+                    ('File',        _c(f.filepath)),
+                    ('Line',        str(f.line)),
+                    ('Category',    _c(f.category).replace('_',' ').title()),
+                    ('Confidence',  _c(f.confidence)),
+                    ('OWASP',       _c(f.owasp) or '—'),
+                ]
+                if f.cvss_score:
+                    rows.append(('CVSS Score', f'{f.cvss_score:.1f}'))
+
+                mt = doc.add_table(len(rows),2); mt.alignment = WD_TABLE_ALIGNMENT.LEFT
+                _col_width(mt,0,3.5); _col_width(mt,1,13.0)
+                for ri2,(k,v) in enumerate(rows):
+                    kc=mt.cell(ri2,0); vc=mt.cell(ri2,1)
+                    _bg(kc,'F3F0FF'); _bg(vc, 'FFFFFF' if ri2%2==0 else 'FAFAFA')
+                    _pad(kc,55,100,55,100); _pad(vc,55,100,55,100)
+                    _border(kc,'E5E7EB','4'); _border(vc,'E5E7EB','4')
+                    kp=kc.paragraphs[0]; kp.paragraph_format.space_before=Pt(0); kp.paragraph_format.space_after=Pt(0)
+                    _run(kp,k,8.5,True,PUR)
+                    vp=vc.paragraphs[0]; vp.paragraph_format.space_before=Pt(0); vp.paragraph_format.space_after=Pt(0)
+                    _run(vp,v,8.5,False,DARK)
+
+                # [3] Vulnerable code line
+                if f.match_line.strip():
+                    ct2 = doc.add_table(1,1); ct2.alignment=WD_TABLE_ALIGNMENT.LEFT
+                    cc=ct2.cell(0,0); _bg(cc,'1E1E2E'); _pad(cc,90,120,90,120); _border(cc,'383858','4')
+                    cp2=cc.paragraphs[0]; cp2.paragraph_format.space_before=Pt(0); cp2.paragraph_format.space_after=Pt(0)
+                    _run(cp2, _c(f.match_line.strip()), 8.5, False,
+                         RGBColor(0xA0,0xD0,0xFF), mono=True)
+
+                # [4] Description
+                dp = _para(doc, space_before=6, space_after=2, indent=0)
+                _run(dp, 'Description  ', 8.5, True, PUR)
+                _run(dp, _c(f.description.strip()), 9, False, DARK)
+
+                # [5] Remediation
+                rp2 = _para(doc, space_before=2, space_after=14, indent=0)
+                _run(rp2, 'Remediation  ', 8.5, True, RGBColor(0x05,0x6A,0x35))
+                _run(rp2, _c(f.remediation.strip()), 9, False, RGBColor(0x14,0x53,0x2D))
+
+                # page break every 2 findings
+                if idx % 2 == 0 and idx < len(sf):
+                    doc.add_page_break()
+
+        try:
+            doc.save(output)
+            ok(f"Word report saved: {output}")
+        except Exception as e:
+            err(f"DOCX export failed: {e}")
+
 # ─────────────────────────────────────────────
 # Startup banner
 # ─────────────────────────────────────────────
@@ -1790,8 +2889,18 @@ def parse_args():
         help="Output HTML file (default: scscan_<date>.html)")
     g5.add_argument("--xlsx", action="store_true",
         help="Also export an Excel (.xlsx) report (requires openpyxl)")
+    g5.add_argument("--docx", action="store_true",
+        help="Also export a Word (.docx) report with Executive Summary (requires python-docx, matplotlib)")
     g5.add_argument("--clear-cache", action="store_true",
         help="Clear AI response cache before scanning")
+    g5.add_argument("--max-filesize", metavar="BYTES", type=int,
+        default=MAX_FILE_SIZE,
+        help=f"Max file size to scan in bytes (default: {MAX_FILE_SIZE}). "
+             "Use 0 for unlimited.")
+    g5.add_argument("--app-type", choices=["web", "mobile", "api"],
+        default=None,
+        help="Application type for OWASP classification: web, mobile, or api "
+             "(default: auto-detect from codebase)")
 
     return p.parse_args()
 
@@ -1911,13 +3020,24 @@ def main():
 
     # Collect files
     section("Collecting Files")
-    files = collect_files(root, lang_filter)
+    max_size = args.max_filesize if args.max_filesize > 0 else float("inf")
+    files = collect_files(root, lang_filter, max_size=max_size)
     ok(f"Found {len(files)} source files to scan")
     lang_counts = defaultdict(int)
     for _, l in files:
         lang_counts[l] += 1
     for lang, cnt in sorted(lang_counts.items()):
         info(f"  {lang:<15} {cnt} files")
+
+    # ── Detect / set app type
+    if args.app_type:
+        app_type = args.app_type
+        info(f"App type        : {app_type} (manual)")
+    else:
+        app_type = detect_app_type(root, files)
+        info(f"App type        : {app_type} (auto-detected)")
+    OWASP_LABELS = {"web": "OWASP Web 2021", "mobile": "OWASP Mobile 2024", "api": "OWASP API 2023"}
+    info(f"OWASP standard  : {OWASP_LABELS[app_type]}")
 
     all_findings: list[Finding] = []
     rules_loaded = 0
@@ -1936,16 +3056,33 @@ def main():
         ok(f"Loaded {rules_loaded} rules")
 
         engine  = PatternEngine(rules)
-        p_findings = engine.scan_all(files, root)
+        p_findings = engine.scan_all(files, root, app_type)
         ok(f"Pattern engine: {len(p_findings)} findings")
-        if args.mode == "pattern":
-            all_findings = p_findings
 
+        # ── YARA engine (runs alongside pattern engine)
+        y_findings: list[Finding] = []
+        if HAS_YARA:
+            yara_engine = YaraEngine(RULES_DIR)
+            y_findings  = yara_engine.scan_all(files, root, app_type)
+            ok(f"YARA engine:    {len(y_findings)} findings")
+        else:
+            warn("yara-python not installed — YARA rules skipped (pip install yara-python)")
+
+        if args.mode == "pattern":
+            # Global dedup: same rule+file+line from both engines → keep one
+            seen_keys: set[tuple] = set()
+            merged: list = []
+            for f in p_findings + y_findings:
+                key = (f.rule_id, f.filepath, f.line)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    merged.append(f)
+            all_findings = merged
     # ── AI engine
     if args.mode in ("ai", "both"):
         section(f"AI Engine ({args.ai_provider} / {args.ai_model or 'default'})")
         ai_engine  = AIEngine(args.ai_provider, args.ai_key, args.ai_model)
-        a_findings = ai_engine.scan_all(files, root, sev_filter)
+        a_findings = ai_engine.scan_all(files, root, sev_filter, app_type)
         ok(f"AI engine: {len(a_findings)} findings")
         if args.mode == "ai":
             all_findings = a_findings
@@ -1997,6 +3134,8 @@ def main():
         "total_findings": len(all_findings),
         "ai_provider":    args.ai_provider if args.mode != "pattern" else None,
         "ai_model":       args.ai_model,
+        "app_type":       app_type,
+        "owasp_label":    OWASP_LABELS[app_type],
     }
 
     gen  = ReportGenerator()
@@ -2031,6 +3170,23 @@ def main():
         if xlsx_answer in ("y", "yes"):
             xlsx_out = output.replace(".html", ".xlsx")
             gen.to_xlsx(all_findings, meta, xlsx_out)
+
+    # ── Word export
+    if args.docx:
+        docx_out = output.replace(".html", ".docx")
+        gen.to_docx(all_findings, meta, docx_out)
+    else:
+        print()
+        try:
+            docx_answer = input(
+                _c(C.BOLD, "  Export Word report (.docx)? [y/N] ")
+            ).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            docx_answer = "n"
+            print()
+        if docx_answer in ("y", "yes"):
+            docx_out = output.replace(".html", ".docx")
+            gen.to_docx(all_findings, meta, docx_out)
 
     # ── Done
     print()

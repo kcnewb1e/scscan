@@ -1,0 +1,191 @@
+language: aspx
+category: injection
+rules:
+- id: aspx-sqli-001
+  name: SQL Injection via String Concatenation (SqlCommand)
+  severity: CRITICAL
+  confidence: HIGH
+  category: injection
+  language: aspx
+  description: 'A SqlCommand or OleDbCommand is constructed by concatenating user-supplied
+    input (Request.QueryString, Request.Form, Request.Params, etc.) directly into
+    the SQL string. An attacker can modify the query structure to read, modify, or
+    delete arbitrary database data, or escalate to OS command execution via xp_cmdshell.
+    [OWASP A03:2021 – Injection | CWE-89]
+
+    '
+  remediation: "Replace concatenation with parameterized queries:\n  cmd.CommandText\
+    \ = \"SELECT * FROM Users WHERE id = @id\";\n  cmd.Parameters.AddWithValue(\"\
+    @id\", userId);\nOr use an ORM (Entity Framework / Dapper) with parameterized\
+    \ calls. Never interpolate Request.* values directly into SQL strings.\n"
+  strings:
+    s1:
+      pattern: (SqlCommand|OleDbCommand|OdbcCommand|SqlCeCommand)\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Request\.(QueryString|Form|Params|Item|Cookies)|Request\[)
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: CommandText\s*[+=]|new\s+(SqlCommand|OleDbCommand)\s*\(\s*"[^"]*\s*\+
+      flags:
+      - IGNORECASE
+  condition: (s1 or s3) and s2
+- id: aspx-sqli-002
+  name: SQL Injection via SqlDataAdapter / ExecuteReader with Raw Concat
+  severity: CRITICAL
+  confidence: HIGH
+  category: injection
+  language: aspx
+  description: 'SqlDataAdapter, ExecuteReader, or ExecuteNonQuery is invoked with
+    a command string built by concatenating user input without parameterization. [OWASP
+    A03:2021 | CWE-89]
+
+    '
+  remediation: "Always use SqlParameter objects. Example:\n  string sql = \"SELECT\
+    \ * FROM Orders WHERE custId = @id\";\n  var da = new SqlDataAdapter(sql, conn);\n\
+    \  da.SelectCommand.Parameters.AddWithValue(\"@id\", Request[\"id\"]);\n"
+  strings:
+    s1:
+      pattern: (ExecuteReader|ExecuteNonQuery|ExecuteScalar|Fill)\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: '["'']\s*\+\s*(Request|Session|Cookie|ViewState|HttpContext)'
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-sqli-003
+  name: Raw SQL String Built from User Input (Inline Query)
+  severity: HIGH
+  confidence: MEDIUM
+  category: injection
+  language: aspx
+  description: 'A SQL string variable is assembled using string concatenation with
+    user-controlled values. Even if a whitelist is attempted, the pattern is inherently
+    risky and should be replaced with parameterized queries. [CWE-89]
+
+    '
+  remediation: 'Use parameterized queries or stored procedures. Avoid building SQL
+    strings dynamically from user input under any circumstances.
+
+    '
+  strings:
+    s1:
+      pattern: string\s+\w*(sql|query|cmd|qry)\w*\s*=\s*["\'].*(SELECT|INSERT|UPDATE|DELETE|EXEC)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: \+\s*(Request|Session|ViewState|Convert\.ToString|\.ToString\(\))
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-cmdi-001
+  name: OS Command Injection via Process.Start / Shell
+  severity: CRITICAL
+  confidence: HIGH
+  category: injection
+  language: aspx
+  description: 'Process.Start or ProcessStartInfo is used with a command string that
+    contains user-supplied data. An attacker can inject shell metacharacters to execute
+    arbitrary system commands with the web application''s privileges. [OWASP A03:2021
+    | CWE-78]
+
+    '
+  remediation: 'Avoid passing user input to shell commands. If necessary, use a strict
+    allowlist for the command arguments and never construct the command string by
+    concatenation. Use ProcessStartInfo with UseShellExecute = false and pass arguments
+    as a separate ArgumentList.
+
+    '
+  strings:
+    s1:
+      pattern: (Process\.Start|ProcessStartInfo|Shell\s*\()
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Request\.(QueryString|Form|Params|Item)|Request\[)
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-ldap-001
+  name: LDAP Injection via Unsanitized User Input
+  severity: HIGH
+  confidence: MEDIUM
+  category: injection
+  language: aspx
+  description: 'A LDAP search filter or distinguished name is constructed by appending
+    user-controlled input without escaping special LDAP characters (*, (, ), \, NUL).
+    An attacker can alter the filter logic to bypass authentication or enumerate directory
+    entries. [OWASP A03:2021 | CWE-90]
+
+    '
+  remediation: "Escape user input using a utility like:\n  string safe = SecurityElement.Escape(userInput);\n\
+    Or use an LDAP library that supports parameterized filters. Validate/whitelist\
+    \ input before embedding it in search filters.\n"
+  strings:
+    s1:
+      pattern: (DirectorySearcher|DirectoryEntry|SearchRequest)\s*[\.\(]
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: Filter\s*=|\.Filter\s*\+?=|new\s+SearchRequest\s*\([^)]*\+
+      flags:
+      - IGNORECASE
+    s3:
+      pattern: (Request\.(QueryString|Form|Params)|Request\[)
+      flags:
+      - IGNORECASE
+  condition: s1 and s3
+- id: aspx-xpath-001
+  name: XPath Injection via Unsanitized Input
+  severity: HIGH
+  confidence: MEDIUM
+  category: injection
+  language: aspx
+  description: 'XPath expressions are constructed by concatenating user-controlled
+    input. An attacker can manipulate the XPath query to bypass authentication or
+    access unauthorized XML data nodes. [OWASP A03:2021 | CWE-643]
+
+    '
+  remediation: 'Use parameterized XPath queries via XPathNavigator with variables,
+    or thoroughly validate and escape input before embedding it in XPath strings.
+
+    '
+  strings:
+    s1:
+      pattern: (SelectSingleNode|SelectNodes|Evaluate)\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Request\.(QueryString|Form|Params)|Request\[).+\+
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-open-redirect-001
+  name: Open Redirect via Response.Redirect with Unvalidated Input
+  severity: MEDIUM
+  confidence: HIGH
+  category: injection
+  language: aspx
+  description: 'Response.Redirect() is called with a URL derived from user-controlled
+    input without validation. An attacker can redirect victims to a phishing or malware-hosting
+    site. [OWASP A01:2021 | CWE-601]
+
+    '
+  remediation: 'Validate the redirect URL against an allowlist of trusted hosts. Use
+    a relative URL map (e.g., a dictionary of page keys) to avoid passing raw URLs
+    from user input to Response.Redirect.
+
+    '
+  strings:
+    s1:
+      pattern: Response\.Redirect\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Request\.(QueryString|Form|Params|Url)|Request\[)
+      flags:
+      - IGNORECASE
+  condition: s1 and s2

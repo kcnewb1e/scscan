@@ -1,0 +1,118 @@
+language: aspx
+category: file_operations
+
+rules:
+  - id: aspx-lfi-001
+    name: Path Traversal via File.Open / File.ReadAllText with User Input
+    severity: CRITICAL
+    confidence: HIGH
+    category: file_operations
+    language: aspx
+    description: >
+      File.Open(), File.ReadAllText(), File.ReadAllBytes(), or similar
+      System.IO.File methods are called with a path that includes
+      user-controlled input. An attacker can supply "../" sequences to
+      read arbitrary files on the server, including web.config, machine keys,
+      or OS credential files.
+      [CWE-22 | OWASP A01:2021]
+    remediation: >
+      Resolve the full path and verify it starts with the expected base directory:
+        string basePath = Server.MapPath("~/uploads/");
+        string fullPath = Path.GetFullPath(Path.Combine(basePath, userFile));
+        if (!fullPath.StartsWith(basePath)) throw new Exception("Invalid path");
+      Never pass Request.* values directly to file I/O methods.
+    strings:
+      s1:
+        pattern: |-
+          (File\.(Open|ReadAllText|ReadAllBytes|ReadAllLines|OpenRead|OpenText)|FileStream\s*\()
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (Request\.(QueryString|Form|Params|Item)|Request\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: aspx-lfi-002
+    name: Server.MapPath with Unvalidated User Input
+    severity: HIGH
+    confidence: HIGH
+    category: file_operations
+    language: aspx
+    description: >
+      Server.MapPath() is called with a value derived from user-controlled
+      input. An attacker can supply a path with "../" to map to directories
+      outside the web root, which is then passed to file I/O operations.
+      [CWE-22]
+    remediation: >
+      Whitelist acceptable paths or filenames. After mapping, validate that
+      the resolved path starts within the intended root directory using
+      Path.GetFullPath() comparison.
+    strings:
+      s1:
+        pattern: |-
+          Server\.MapPath\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (Request\.(QueryString|Form|Params)|Request\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: aspx-upload-001
+    name: Unrestricted File Upload — No Extension or Content-Type Validation
+    severity: HIGH
+    confidence: MEDIUM
+    category: file_operations
+    language: aspx
+    description: >
+      A file upload handler saves the file using the client-supplied filename
+      (ContentDisposition or FileName property) without validating extension,
+      MIME type, or file contents. An attacker can upload a .aspx web shell
+      to execute arbitrary server-side code.
+      [CWE-434 | OWASP A03:2021]
+    remediation: >
+      1. Whitelist allowed extensions: [".jpg", ".png", ".pdf"]
+      2. Validate MIME type against file magic bytes, not the Content-Type header
+      3. Rename the file to a server-generated GUID + whitelisted extension
+      4. Store uploads outside the web root or in Azure Blob Storage
+      5. Serve uploaded files through a streaming controller, not directly
+    strings:
+      s1:
+        pattern: |-
+          (HttpPostedFile|IFormFile|FileUpload|Request\.Files)
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (\.SaveAs\s*\(|\.CopyTo\s*\(|File\.WriteAllBytes)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (\.FileName|ContentDisposition\.FileName)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3"
+
+  - id: aspx-upload-002
+    name: File Saved with Client-Supplied Filename (No Sanitization)
+    severity: HIGH
+    confidence: HIGH
+    category: file_operations
+    language: aspx
+    description: >
+      The file is saved using the original client-supplied filename directly.
+      This can enable path traversal via "../" in the filename, or allow
+      uploading files with dangerous extensions (.aspx, .exe, .dll).
+      [CWE-22 | CWE-434]
+    remediation: >
+      Always generate a new filename server-side (e.g., Guid.NewGuid().ToString("N"))
+      and append only a validated extension. Strip any path components from
+      the client-supplied filename before use.
+    strings:
+      s1:
+        pattern: |-
+          \.SaveAs\s*\(\s*\w*[Pp]ath\s*\+\s*\w*[Ff]ile[Nn]ame
+        flags: []
+      s2:
+        pattern: |-
+          \.SaveAs\s*\(.*\.FileName
+        flags: [IGNORECASE]
+    condition: "s1 or s2"

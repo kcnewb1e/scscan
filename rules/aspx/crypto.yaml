@@ -1,0 +1,126 @@
+language: aspx
+category: crypto
+
+rules:
+  - id: aspx-crypto-001
+    name: Use of Weak Hash Algorithm (MD5 / SHA1)
+    severity: HIGH
+    confidence: HIGH
+    category: crypto
+    language: aspx
+    description: >
+      MD5 or SHA-1 is used for hashing data. Both algorithms are
+      cryptographically broken: MD5 has known collision attacks and is
+      trivially reversible with rainbow tables; SHA-1 has demonstrated
+      collision attacks (SHAttered). Using them for password storage or
+      data integrity verification is dangerous.
+      [CWE-327 | OWASP A02:2021]
+    remediation: >
+      For password hashing: use BCrypt (BCrypt.Net), PBKDF2
+      (Rfc2898DeriveBytes), or Argon2.
+      For data integrity: use SHA-256 or SHA-512 (SHA2CryptoServiceProvider).
+      Replace MD5CryptoServiceProvider and SHA1CryptoServiceProvider entirely.
+    strings:
+      s1:
+        pattern: |-
+          (MD5CryptoServiceProvider|MD5\.Create\(\)|SHA1CryptoServiceProvider|SHA1\.Create\(\)|new\s+MD5|new\s+SHA1)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-crypto-002
+    name: Use of Weak Symmetric Cipher (DES / RC2 / TripleDES)
+    severity: HIGH
+    confidence: HIGH
+    category: crypto
+    language: aspx
+    description: >
+      DES, RC2, or TripleDES is used for symmetric encryption.
+      DES and RC2 use 56-bit and 40–128-bit keys respectively — both
+      are brute-forceable with modern hardware. TripleDES is deprecated
+      and vulnerable to the SWEET32 attack.
+      [CWE-327 | OWASP A02:2021]
+    remediation: >
+      Replace with AES-256 using AesManaged or AesCryptoServiceProvider
+      in CBC/GCM mode with a random 128-bit IV per encryption operation.
+    strings:
+      s1:
+        pattern: |-
+          (DESCryptoServiceProvider|RC2CryptoServiceProvider|TripleDESCryptoServiceProvider|new\s+DES|new\s+TripleDES)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-crypto-003
+    name: Insecure Random Number Generator (System.Random)
+    severity: MEDIUM
+    confidence: HIGH
+    category: crypto
+    language: aspx
+    description: >
+      System.Random is used to generate security-sensitive values such as
+      tokens, nonces, session IDs, or passwords. System.Random is a
+      pseudo-random number generator and is predictable — an attacker who
+      observes one output can compute previous and future values.
+      [CWE-338 | OWASP A02:2021]
+    remediation: >
+      Use System.Security.Cryptography.RNGCryptoServiceProvider or
+      RandomNumberGenerator.GetBytes() for any security-sensitive randomness.
+        var rng = new RNGCryptoServiceProvider();
+        byte[] bytes = new byte[32];
+        rng.GetBytes(bytes);
+    strings:
+      s1:
+        pattern: |-
+          new\s+Random\s*\(\s*\)|new\s+System\.Random\s*\(
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-crypto-004
+    name: Hardcoded Encryption Key or IV
+    severity: CRITICAL
+    confidence: HIGH
+    category: crypto
+    language: aspx
+    description: >
+      An encryption key or initialization vector (IV) is hardcoded as a
+      byte array or string literal in the source code. If the source is
+      ever exposed, all encrypted data can be trivially decrypted.
+      [CWE-321 | OWASP A02:2021]
+    remediation: >
+      Generate unique keys per deployment and store them in environment
+      variables, Azure Key Vault, or the DPAPI-protected Machine/User store.
+      Never embed cryptographic keys in source code.
+    strings:
+      s1:
+        pattern: |-
+          (\.Key\s*=\s*new\s+byte|\.IV\s*=\s*new\s+byte|AesKey\s*=\s*"|encryptionKey\s*=\s*")
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-crypto-005
+    name: FormsAuthentication Using Default / Weak machineKey
+    severity: HIGH
+    confidence: MEDIUM
+    category: crypto
+    language: aspx
+    description: >
+      web.config does not define an explicit machineKey with a strong
+      validationKey and decryptionKey. .NET will auto-generate a machineKey
+      per machine, which breaks in web farms. Some older versions use
+      predictable defaults. An attacker who knows the machineKey can forge
+      authentication cookies and ViewState.
+      [CWE-321 | OWASP A02:2021]
+    remediation: >
+      Generate a strong machineKey:
+        <machineKey
+          validationKey="[64-byte hex]"
+          decryptionKey="[32-byte hex]"
+          validation="HMACSHA256"
+          decryption="AES"/>
+      Use IIS's built-in machine key generator or:
+        [System.Web.Security.MachineKeySection].
+    strings:
+      s1:
+        pattern: |-
+          <machineKey[^/]*(validation\s*=\s*["'](SHA1|MD5|3DES)["'])
+        flags: [IGNORECASE]
+    condition: "s1"

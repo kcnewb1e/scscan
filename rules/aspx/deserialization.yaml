@@ -1,0 +1,121 @@
+language: aspx
+category: deserialization
+
+rules:
+  - id: aspx-deser-001
+    name: Insecure Deserialization via BinaryFormatter
+    severity: CRITICAL
+    confidence: HIGH
+    category: deserialization
+    language: aspx
+    description: >
+      BinaryFormatter.Deserialize() is called, potentially with data
+      from an untrusted source (stream, network, user upload). BinaryFormatter
+      will instantiate arbitrary .NET types during deserialization — an
+      attacker who controls the payload can execute arbitrary code via
+      gadget chains (ysoserial.net).
+      Microsoft has deprecated BinaryFormatter in .NET 5+ for this reason.
+      [CWE-502 | OWASP A08:2021]
+    remediation: >
+      Replace BinaryFormatter with System.Text.Json.JsonSerializer,
+      Newtonsoft.Json (with TypeNameHandling.None), or MessagePack
+      with explicit type resolution. Never deserialize data from
+      untrusted sources with BinaryFormatter.
+    strings:
+      s1:
+        pattern: |-
+          (BinaryFormatter|NetDataContractSerializer|SoapFormatter|LosFormatter)\s*[\.\(]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \.Deserialize\s*\(
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: aspx-deser-002
+    name: JSON.NET TypeNameHandling Not Set to None
+    severity: HIGH
+    confidence: HIGH
+    category: deserialization
+    language: aspx
+    description: >
+      Newtonsoft.Json is configured with TypeNameHandling other than "None"
+      (e.g., All, Auto, Objects, Arrays). When TypeNameHandling is enabled,
+      JSON payloads with $type properties can cause the deserializer to
+      instantiate arbitrary .NET types, leading to remote code execution
+      (ysoserial.net gadget chains).
+      [CWE-502 | OWASP A08:2021]
+    remediation: >
+      Always use TypeNameHandling.None (the default):
+        var settings = new JsonSerializerSettings
+          { TypeNameHandling = TypeNameHandling.None };
+      If $type is required for polymorphic deserialization, use a custom
+      SerializationBinder that restricts allowed types to a strict allowlist.
+    strings:
+      s1:
+        pattern: |-
+          TypeNameHandling\s*=\s*(TypeNameHandling\.)?(All|Auto|Objects|Arrays)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-deser-003
+    name: XmlSerializer / DataContractSerializer with Untrusted Input
+    severity: HIGH
+    confidence: MEDIUM
+    category: deserialization
+    language: aspx
+    description: >
+      XmlSerializer or DataContractSerializer deserializes data that may
+      originate from an untrusted source (request body, file upload, etc.).
+      While safer than BinaryFormatter, maliciously crafted XML can trigger
+      entity expansion (billion laughs), XXE, or type confusion if the
+      deserializer is misconfigured.
+      [CWE-502 | OWASP A08:2021]
+    remediation: >
+      Use XmlReader with XmlReaderSettings that set:
+        DtdProcessing = DtdProcessing.Prohibit
+        XmlResolver = null
+      Restrict the set of expected types in the constructor and validate
+      schema before deserialization.
+    strings:
+      s1:
+        pattern: |-
+          (XmlSerializer|DataContractSerializer)\s*[\.\(]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \.Deserialize\s*\(
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          (Request\.(InputStream|Body)|Stream|FileStream|NetworkStream)
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3"
+
+  - id: aspx-deser-004
+    name: JavaScriptSerializer.Deserialize with User Input
+    severity: HIGH
+    confidence: MEDIUM
+    category: deserialization
+    language: aspx
+    description: >
+      System.Web.Script.Serialization.JavaScriptSerializer is used to
+      deserialize data. When a SimpleTypeResolver or custom resolver is
+      registered, it can deserialize arbitrary types — equivalent to
+      BinaryFormatter in risk.
+      [CWE-502]
+    remediation: >
+      Replace with System.Text.Json.JsonSerializer (no type resolution by
+      default) or Newtonsoft.Json with TypeNameHandling.None.
+      Do not register SimpleTypeResolver or any custom resolver with
+      JavaScriptSerializer.
+    strings:
+      s1:
+        pattern: |-
+          JavaScriptSerializer\s*[\.\(]
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          \.Deserialize\s*<|\.DeserializeObject\s*\(
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

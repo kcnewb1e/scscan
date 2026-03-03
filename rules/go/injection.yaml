@@ -29,7 +29,7 @@ rules:
     severity: CRITICAL
     confidence: HIGH
     category: injection
-    language: java
+    language: go
     description: >
       exec.Command() is called where arguments include values from HTTP requests,
       environment, or stdin. Shell metacharacters can be injected if arguments

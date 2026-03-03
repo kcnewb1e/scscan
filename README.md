@@ -1,37 +1,36 @@
-# SCscan — SiberCat Static Analysis
+# SCscan — SiberCat Static Analysis (SAST)
 
-A lightweight SAST (Static Application Security Testing) tool with two analysis engines:
+A lightweight, offline-first SAST tool that finds security vulnerabilities through two complementary engines:
 
-- **Pattern engine** — YAML/YARA-style regex rules, offline, zero API cost
-- **AI engine** — context-aware analysis via Claude (Anthropic) or Gemini (Google)
-- **Both mode** — runs both engines and cross-validates results
+| Engine | How it works | Cost |
+|---|---|---|
+| **Pattern** | YAML regex rules — fast, offline, deterministic | Free |
+| **AI** | Contextual analysis via Claude or Gemini | API credits |
+| **Both** | Runs both engines, cross-validates results | API credits |
 
-Supports **PHP, Python, JavaScript/TypeScript, Ruby, Java, Go** and generic rules covering OWASP Top 10 Web (2021), OWASP API Security Top 10 (2023), and WSTG.
+Supports **PHP, Python, JavaScript/TypeScript, Ruby, Java, Go, C# / ASP.NET** with 200+ built-in rules covering OWASP Top 10 Web (2021), OWASP API Security Top 10 (2023), and WSTG.
 
-Output formats: **HTML** (interactive), **PDF** (print-ready), **Excel/XLSX** (filterable).
+Output formats: **HTML** (interactive, filterable), **PDF** (print-ready), **Excel/XLSX**, **Word/DOCX**.
 
 ---
 
 ## Requirements
 
-- Python **3.10** or newer
-- `git` (only if scanning remote GitHub repositories)
-- `pip` + `venv` (standard with Python)
-
-> WeasyPrint (PDF export) requires system libraries. See [WeasyPrint docs](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation) if the install fails on your OS.
+- Python **3.10+**
+- `git` — only if scanning remote GitHub repositories
 
 ---
 
 ## Installation
 
-### 1. Clone the repository
+### 1. Clone
 
 ```bash
 git clone https://github.com/kcnewb1e/scscan.git
 cd scscan
 ```
 
-### 2. Create and activate a virtual environment
+### 2. Create a virtual environment
 
 **Linux / macOS**
 ```bash
@@ -51,88 +50,80 @@ python -m venv venv
 venv\Scripts\Activate.ps1
 ```
 
-> Your prompt will change to `(venv)` when the virtual environment is active.
-> Run `deactivate` to leave the venv when you are done.
-
----
+> Your prompt changes to `(venv)` when the environment is active. Run `deactivate` to exit.
 
 ### 3. Install dependencies
 
-#### Option A — Full install (all features)
-
-```bash
-pip install pyyaml jinja2 weasyprint openpyxl anthropic google-generativeai
-```
-
-#### Option B — Minimal install (pattern mode only, no AI, no PDF)
-
-```bash
-pip install pyyaml jinja2
-```
-
-#### Option C — Install from requirements.txt
-
+**Option A — Full install (all features)**
 ```bash
 pip install -r requirements.txt
 ```
 
-#### Package reference
+**Option B — Minimal (pattern engine only, no AI, no PDF/DOCX)**
+```bash
+pip install pyyaml jinja2
+```
 
-| Package | Required for | Install command |
-|---|---|---|
-| `pyyaml` | Pattern engine (rule loading) | `pip install pyyaml` |
-| `jinja2` | HTML report generation | `pip install jinja2` |
-| `weasyprint` | PDF export | `pip install weasyprint` |
-| `openpyxl` | Excel (.xlsx) export | `pip install openpyxl` |
-| `anthropic` | AI mode with Claude | `pip install anthropic` |
-| `google-generativeai` | AI mode with Gemini | `pip install google-generativeai` |
+**Option C — Pick only what you need**
 
-> You only need `anthropic` **or** `google-generativeai`, not both.
+| Package | Used for |
+|---|---|
+| `pyyaml` | Pattern engine — rule loading (required) |
+| `jinja2` | HTML report generation (required) |
+| `weasyprint` | PDF export |
+| `openpyxl` | Excel (.xlsx) export |
+| `python-docx` | Word (.docx) export |
+| `anthropic` | AI mode with Claude |
+| `google-generativeai` | AI mode with Gemini |
 
----
+> You need `anthropic` **or** `google-generativeai`, not both.
 
-### 4. Verify installation
+> WeasyPrint requires system libraries. See the [WeasyPrint installation guide](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#installation) if `pip install weasyprint` fails.
+
+### 4. Verify
 
 ```bash
 python3 scscan.py --help
 ```
 
-You should see the SCscan banner and available options.
-
 ---
 
 ## Quick Start
 
-### Scan a local directory (pattern mode)
-
+### Scan a local project (pattern mode)
 ```bash
-python3 scscan.py /path/to/your/project
+python3 scscan.py /path/to/project
 ```
 
-### Scan with AI analysis (prompted setup)
-
+### Scan with AI analysis
 ```bash
-python3 scscan.py /path/to/your/project --mode ai
+python3 scscan.py /path/to/project --mode ai
 ```
+SCscan will prompt for provider (Claude / Gemini) and API key.
 
-SCscan will ask you to choose a provider (Claude / Gemini) and enter your API key.
-
-### Scan with both engines
-
+### Run both engines
 ```bash
-python3 scscan.py /path/to/your/project --mode both
+python3 scscan.py /path/to/project --mode both
 ```
 
 ### Scan a GitHub repository
-
 ```bash
-python3 scscan.py https://github.com/user/repo --mode pattern
+python3 scscan.py https://github.com/user/repo
 ```
 
 ### Scan a ZIP or tar.gz archive
-
 ```bash
-python3 scscan.py archive.zip --mode pattern
+python3 scscan.py archive.zip
+```
+
+### Scan only specific languages
+```bash
+python3 scscan.py /path/to/project --lang php,python
+```
+
+### Export all report formats automatically
+```bash
+python3 scscan.py /path/to/project --xlsx --docx
 ```
 
 ---
@@ -142,78 +133,90 @@ python3 scscan.py archive.zip --mode pattern
 After each scan, SCscan saves an **HTML report** and prompts for optional exports:
 
 ```
-  [+] HTML report saved: scscan_20260226_153605.html
+  [+] HTML report saved: scscan_20260302_120000.html
 
-  Convert report to PDF? [y/N]
-  Export Excel report (.xlsx)? [y/N]
+  Convert report to PDF?  [y/N]
+  Export Excel report (.xlsx)?  [y/N]
+  Export Word report (.docx)?  [y/N]
 ```
 
-Use `--xlsx` flag to skip the prompt and always export Excel:
+Use `--xlsx` / `--docx` flags to skip the prompts and always export:
 
 ```bash
-python3 scscan.py /path/to/project --mode pattern --xlsx
+python3 scscan.py /path/to/project --xlsx --docx
 ```
 
-The Excel workbook contains **3 sheets**:
+### Excel workbook sheets
 
 | Sheet | Contents |
 |---|---|
 | **Findings** | One row per finding — severity, file, line, vulnerable code, description, remediation. Auto-filter on every column. |
-| **Summary** | Scan metadata + counts by Severity / Language / Category |
-| **Files** | One row per affected file with CRITICAL/HIGH/MEDIUM/LOW/INFO/Total breakdown |
+| **Summary** | Scan metadata + counts by Severity, Language, and Category |
+| **Files** | One row per affected file with CRITICAL / HIGH / MEDIUM / LOW / INFO / Total breakdown |
 
 ---
 
-## Options
+## All Options
 
 ```
-usage: scscan TARGET [options]
+usage: scscan.py TARGET [options]
 
 positional:
-  TARGET                Local path, GitHub URL, or ZIP/TAR archive
+  TARGET                  Local path, GitHub URL, or ZIP/TAR archive
 
 Engine:
-  --mode {pattern,ai,both}   Analysis engine (default: pattern)
+  --mode {pattern,ai,both}
+                          Analysis engine to use (default: pattern)
 
 Rules (Pattern mode):
-  --rules FILE.yaml          Single YAML rule file
-  --rules-dir DIR            Directory of YAML rule files (recursive)
+  --rules FILE.yaml       Load a single YAML rule file
+  --rules-dir DIR         Load all YAML rule files from a directory (recursive)
 
 AI (AI/Both mode):
-  --ai-provider {claude,gemini}   AI provider (prompted if omitted)
-  --ai-key KEY                    API key (prompted if omitted)
-  --ai-model MODEL                Model override
+  --ai-provider {claude,gemini}
+                          AI provider (prompted interactively if omitted)
+  --ai-key KEY            API key (prompted interactively if omitted)
+  --ai-model MODEL        Override the default model
 
 Filters:
-  --lang php,python,js       Languages to scan (default: all)
-  --severity CRITICAL,HIGH   Minimum severity to include
+  --lang php,python,...   Comma-separated list of languages to scan (default: all)
+  --severity CRITICAL,HIGH
+                          Only report findings at or above this severity
 
-Options:
-  --output FILE              Output HTML filename
-  --xlsx                     Also export Excel report
-  --audit-deps               Enable dependency vulnerability audit
-  --clear-cache              Clear AI response cache
+Output:
+  --output FILE           HTML report filename (default: auto-generated timestamp)
+  --xlsx                  Export Excel report (.xlsx) without prompting
+  --docx                  Export Word report (.docx) without prompting
+  --app-type {web,mobile,api}
+                          Application type context for AI analysis (default: web)
+
+Misc:
+  --audit-deps            Enable dependency vulnerability audit
+  --max-filesize BYTES    Skip files larger than this size in bytes (0 = unlimited,
+                          default: 500000)
+  --clear-cache           Clear the AI response cache
 ```
 
 ---
 
 ## Supported Languages & Rule Coverage
 
-| Language | Rules | Coverage |
+| Language | Rules | Categories |
 |---|---|---|
-| PHP | 34 rules | SQLi, XSS, CMDi, LFI, File Upload, XXE, SSTI (Twig/Smarty/Blade), Session, Access Control, Eval, Deserialization, Crypto, Misconfig |
-| Python | 18 rules | SQLi, CMDi, SSTI (Jinja2/Mako), Pickle, SSRF, Access Control, XXE, Crypto, Secrets |
-| JavaScript | 16 rules | DOM XSS, Eval, SQLi (Node), CMDi, SSRF, Prototype Pollution, JWT, Access Control, Crypto |
-| Java | 16 rules | SQLi, CMDi, LDAP/XPath Injection, XXE, ObjectInputStream, XMLDecoder, Jackson, Crypto (DES/ECB/Random) |
-| Go | 7 rules | SQLi (fmt.Sprintf), CMDi, SSRF, SSTI (text/template), Crypto (math/rand) |
-| Ruby | 8 rules | ActiveRecord SQLi, CMDi, eval, Marshal.load, SSRF, Crypto |
-| Generic | 56 rules | Secrets/API keys, Weak crypto, Auth (JWT alg:none), OWASP API Security Top 10, Security headers, XXE, SSTI, Open redirect, Access control, Logging, Misconfig |
+| PHP | 50+ | SQLi, XSS, CMDi, LFI/RFI, File Upload, XXE, SSTI, Deserialization, Eval/Backdoor, Session, Access Control, Crypto, Misconfig |
+| ASP.NET / C# | 60+ | SQLi, XSS, CMDi, LDAP/XPath Injection, XXE, Path Traversal, SSRF, File Upload, Deserialization, CSRF, JWT, TLS/SSL, Cookie Security, Log Injection, Auth, Crypto, Misconfig, Security Headers, Info Disclosure |
+| Python | 18 | SQLi, CMDi, SSTI (Jinja2/Mako), Pickle, SSRF, Access Control, XXE, Crypto, Secrets |
+| JavaScript | 16 | DOM XSS, Eval, SQLi (Node), CMDi, SSRF, Prototype Pollution, JWT, Access Control, Crypto |
+| Java | 16 | SQLi, CMDi, LDAP/XPath Injection, XXE, ObjectInputStream, XMLDecoder, Jackson, Crypto |
+| Go | 7 | SQLi (fmt.Sprintf), CMDi, SSRF, SSTI (text/template), Crypto (math/rand) |
+| Ruby | 8 | ActiveRecord SQLi, CMDi, eval, Marshal.load, SSRF, Crypto |
+| Generic | 56 | Secrets/API keys, Weak crypto, Auth (JWT alg:none), OWASP API Security Top 10, Security headers, XXE, SSTI, Open redirect, Access control, Logging, Misconfig |
 
 ---
 
 ## Rule Format
 
-Rules use a YAML format inspired by YARA. Each rule file has a `rules:` list:
+Rules are plain YAML files. Each file contains a `rules:` list — add your own rules to any `.yaml` file inside `rules/` and they are loaded automatically.
 
 ```yaml
 rules:
@@ -222,46 +225,108 @@ rules:
     severity: CRITICAL        # CRITICAL / HIGH / MEDIUM / LOW / INFO
     confidence: HIGH          # HIGH / MEDIUM / LOW
     category: injection
-    language: php             # php / python / javascript / ruby / java / go / generic
+    language: php             # php / python / javascript / ruby / java / go / aspx / csharp / generic
     description: >
-      Description of the vulnerability and its impact.
+      User-supplied input is concatenated directly into a SQL query string,
+      allowing an attacker to read, modify, or delete arbitrary database data.
       [OWASP A03:2021 | WSTG-INPV-05]
     remediation: >
-      How to fix the vulnerability with code examples.
+      Use PDO or MySQLi prepared statements with parameterized queries.
+      Never concatenate user input into SQL strings.
     strings:
       s1:
         pattern: |-
           (mysql_query|mysqli_query)\s*\(
-        flags: []
+        flags: [IGNORECASE]
       s2:
         pattern: |-
           \$_(GET|POST|REQUEST|COOKIE)\s*\[
         flags: [IGNORECASE]
-    condition: "s1 and s2"    # YARA-style: s1 and s2 / s1 or s2 / not s1 / all / any
+    condition: "s1 and s2"
 ```
 
-**Pattern flags:** `IGNORECASE`, `MULTILINE`, `DOTALL`
+### Fields
 
-**Condition operators:** `and`, `or`, `not`, `all`, `any`, parentheses
+| Field | Required | Description |
+|---|---|---|
+| `id` | Yes | Unique rule identifier, e.g. `php-sqli-001` |
+| `name` | Yes | Human-readable rule name |
+| `severity` | Yes | `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` / `INFO` |
+| `confidence` | Yes | `HIGH` / `MEDIUM` / `LOW` |
+| `category` | Yes | Vulnerability category, e.g. `injection`, `xss`, `crypto` |
+| `language` | Yes | Target language (or `generic` for cross-language rules) |
+| `description` | Yes | What the vulnerability is and its impact |
+| `remediation` | Yes | How to fix it |
+| `strings` | Yes | Named regex patterns (dict of `name → {pattern, flags}`) |
+| `condition` | Yes | Boolean logic over string names |
 
-Add custom rules to any `.yaml` file in the `rules/` directory — they are loaded automatically.
+### Pattern flags
+
+| Flag | Effect |
+|---|---|
+| `IGNORECASE` | Case-insensitive match |
+| `MULTILINE` | `^`/`$` match line boundaries |
+| `DOTALL` | `.` matches newlines |
+
+### Condition syntax
+
+```
+"s1 and s2"           — both must match
+"s1 or s2"            — either must match
+"s1 and not s2"       — s1 matches, s2 does not
+"(s1 or s2) and s3"   — grouping with parentheses
+"any"                 — at least one string matches
+"all"                 — every string matches
+```
+
+---
+
+## Directory Structure
+
+```
+scscan/
+├── scscan.py               Main scanner
+├── requirements.txt        Python dependencies
+├── README.md
+└── rules/
+    ├── generic/            Cross-language rules (secrets, headers, auth, ...)
+    ├── php/                PHP-specific rules
+    ├── python/             Python-specific rules
+    ├── javascript/         JavaScript/TypeScript rules
+    ├── java/               Java rules
+    ├── go/                 Go rules
+    ├── ruby/               Ruby rules
+    └── aspx/               ASP.NET / C# rules
+```
 
 ---
 
 ## API Keys
 
-| Provider | Where to get the key |
+| Provider | Where to get |
 |---|---|
-| Claude (Anthropic) | https://console.anthropic.com/account/keys — key starts with `sk-ant-` |
-| Gemini (Google) | https://aistudio.google.com/app/apikey — key starts with `AIza` |
+| Claude (Anthropic) | [console.anthropic.com/account/keys](https://console.anthropic.com/account/keys) — key starts with `sk-ant-` |
+| Gemini (Google) | [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey) — key starts with `AIza` |
 
-API keys can be passed via CLI (`--ai-key`) or entered interactively at runtime (hidden input via `getpass`). **Never commit API keys to version control.**
+Pass the key via `--ai-key` or enter it interactively at runtime (input is hidden via `getpass`).
+
+**Never commit API keys to version control.**
+
+---
+
+## Adding Custom Rules
+
+1. Create a new `.yaml` file anywhere inside the `rules/` directory (or a subdirectory).
+2. Write your rules following the format above.
+3. Run SCscan — the rules are picked up automatically.
+
+There is no registration step. If the YAML is valid and placed inside `rules/`, it will be loaded.
 
 ---
 
 ## Authors
 
-- **Kcnewbie** — tool design, rules, AI integration
+**Kcnewbie** — tool design, rule authoring, AI integration
 
 ---
 

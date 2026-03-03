@@ -1,0 +1,128 @@
+language: aspx
+category: xss
+
+rules:
+  - id: aspx-xss-001
+    name: Reflected XSS via Response.Write with Unencoded Input
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: aspx
+    description: >
+      Response.Write() outputs user-supplied data from Request.QueryString,
+      Request.Form, or similar sources without HTML encoding. An attacker
+      can inject arbitrary JavaScript that executes in the victim's browser.
+      [OWASP A03:2021 – XSS | CWE-79]
+    remediation: >
+      Encode all user-controlled output before rendering:
+        Response.Write(Server.HtmlEncode(Request["param"]));
+      Or use AntiXSS library:
+        Response.Write(Microsoft.Security.Application.Encoder.HtmlEncode(val));
+      Better yet, use Razor syntax in .cshtml which auto-encodes by default.
+    strings:
+      s1:
+        pattern: |-
+          Response\.Write\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          Request(\.(QueryString|Form|Params|Cookies|Item)|\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: aspx-xss-002
+    name: Inline ASP Expression Outputs Unencoded User Input
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: aspx
+    description: >
+      The inline expression <%= Request["x"] %> or <%= Request.QueryString["x"] %>
+      outputs user-controlled data without HTML encoding. This is a classic
+      reflected XSS vector in WebForms pages.
+      [CWE-79]
+    remediation: >
+      Use <%: %> (Razor-style auto-encoded output) or explicitly call
+      Server.HtmlEncode() / HttpUtility.HtmlEncode() on all Request values
+      before rendering with <%= %>.
+    strings:
+      s1:
+        pattern: |-
+          <%\s*=\s*(Request|Session|Cookie|ViewState)
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-xss-003
+    name: ValidateRequest Disabled — XSS Filter Bypassed
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: aspx
+    description: >
+      The Page directive or web.config sets ValidateRequest="false",
+      disabling ASP.NET's built-in request validation that blocks common
+      XSS payloads. Without this protection, HTML/script tags in query
+      strings and form fields reach application code unchecked.
+      [OWASP A05:2021 | CWE-693]
+    remediation: >
+      Never disable ValidateRequest unless absolutely necessary.
+      If rich-text input is required, keep ValidateRequest enabled and
+      additionally use AntiXSS library to sanitize content before storage/display.
+    strings:
+      s1:
+        pattern: |-
+          ValidateRequest\s*=\s*["']false["']
+        flags: [IGNORECASE]
+    condition: "s1"
+
+  - id: aspx-xss-004
+    name: HtmlRaw / MvcHtmlString — Unencoded Output to View
+    severity: HIGH
+    confidence: MEDIUM
+    category: xss
+    language: aspx
+    description: >
+      Html.Raw() or MvcHtmlString.Create() is used to render a value that
+      may originate from user input, bypassing Razor's automatic HTML encoding.
+      [CWE-79]
+    remediation: >
+      Do not pass user-controlled strings to Html.Raw(). Use the default
+      @Model.Property syntax which auto-encodes. If HTML content is needed
+      (e.g. from a rich-text editor), sanitize with HtmlSanitizer or
+      AntiXSS before storing, then render with Html.Raw().
+    strings:
+      s1:
+        pattern: |-
+          Html\.Raw\s*\(|MvcHtmlString\.Create\s*\(
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (Request\.|ViewBag\.|ViewData\[|Model\.|TempData\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: aspx-xss-005
+    name: InnerHtml / InnerText Set with User Input
+    severity: HIGH
+    confidence: HIGH
+    category: xss
+    language: aspx
+    description: >
+      A server control's InnerHtml property is set directly from user-controlled
+      input. InnerHtml does NOT HTML-encode its value, so script tags and event
+      handlers are passed through verbatim to the page output.
+      [CWE-79]
+    remediation: >
+      Use InnerText instead of InnerHtml (it auto-encodes), or encode the
+      value before assignment:
+        myDiv.InnerHtml = Server.HtmlEncode(Request["val"]);
+    strings:
+      s1:
+        pattern: |-
+          \.InnerHtml\s*=
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (Request\.|Session\[|ViewState\[)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"

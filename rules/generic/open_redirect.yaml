@@ -35,7 +35,12 @@ rules:
         pattern: |-
           (next|return_to|redirect_uri|redirect_url|goto|dest|destination|url|callback)\b
         flags: [IGNORECASE]
-    condition: "s1 and s2 and s3"
+      s4:
+        # Safe redirect helpers — WordPress, Laravel, Symfony, Django, etc.
+        pattern: |-
+          (wp_safe_redirect\s*\(|wp_redirect\s*\(\s*admin_url|wp_redirect\s*\(\s*home_url|wp_redirect\s*\(\s*site_url|Redirect::away\s*\(|redirect()->away\s*\(|is_safe_url\s*\(|url_has_allowed_host_and_scheme\s*\()
+        flags: [IGNORECASE]
+    condition: "s1 and s2 and s3 and not s4"
 
   - id: gen-redir-002
     name: Open Redirect — Unvalidated Host in Location Header

@@ -51,7 +51,7 @@ rules:
         pattern: |-
           \$_(GET|POST|REQUEST|COOKIE|FILES)\s*\[|file_get_contents\s*\(|fread\s*\(
         flags: []
-    condition: "s1"
+    condition: "s1 and s2"
 
   - id: php-xxe-003
     name: XXE via XMLReader or xml_parse Without Entity Disabling

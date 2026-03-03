@@ -15,17 +15,17 @@ rules:
     strings:
       s1:
         pattern: |-
-          \$_(GET|POST|REQUEST|COOKIE)\s*\[.+?\]
+          [\"']\s*(?:SELECT|INSERT|UPDATE|DELETE|WHERE|FROM)\b[^\"''"]*\$_(GET|POST|REQUEST|COOKIE)
         flags: [IGNORECASE]
       s2:
         pattern: |-
-          (mysql_query|mysqli_query|pg_query|sqlite_exec|mssql_query)\s*\(
+          [\"'][^\"']*\$_(GET|POST|REQUEST|COOKIE)[^\"']*[\"']\s*[\.\+]?\s*[\"']?[^;]*(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE)
         flags: [IGNORECASE]
       s3:
         pattern: |-
-          ".*\$_(GET|POST|REQUEST|COOKIE)\b.*"
+          (mysql_query|mysqli_query|pg_query|sqlite_exec|mssql_query)\s*\(
         flags: [IGNORECASE]
-    condition: "s1 and s2"
+    condition: "(s1 or s2) and s3"
 
   - id: php-sqli-002
     name: SQL Injection via String Concatenation
@@ -106,13 +106,17 @@ rules:
     strings:
       s1:
         pattern: |-
-          <\?=\s*\$(?!escaped|safe|sanitized)
+          <\?=\s*\$(?!escaped|safe|sanitized|encoded)
         flags: [IGNORECASE]
       s2:
         pattern: |-
-          (echo|print)\s+\$(?!escaped|safe|sanitized)
-        flags: []
-    condition: "s1 or s2"
+          (?:echo|print)\s+\$\w*(?:row|result|data|record)\s*\[\s*['"](?!id\b|created|updated|date|time|timestamp|count|num|total|order|sort|page|limit)([^'"]{2,})['"]\s*\]
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          htmlspecialchars|htmlentities|strip_tags|ENT_QUOTES|HtmlEncode|h\(
+        flags: [IGNORECASE]
+    condition: "(s1 or s2) and not s3"
 
   - id: php-cmdi-001
     name: Command Injection via Shell Execution

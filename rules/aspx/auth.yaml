@@ -1,0 +1,138 @@
+language: aspx
+category: auth
+rules:
+- id: aspx-auth-001
+  name: ViewState MAC Validation Disabled
+  severity: HIGH
+  confidence: HIGH
+  category: auth
+  language: aspx
+  description: 'enableViewStateMac="false" in the Page directive or web.config disables
+    the HMAC that prevents ViewState tampering. An attacker can forge ViewState payloads
+    to manipulate server-side state or, in older .NET versions, achieve remote code
+    execution via deserialization. [CWE-345 | OWASP A08:2021]
+
+    '
+  remediation: 'Remove enableViewStateMac="false". This attribute is deprecated in
+    .NET 4.5.2+ and ViewState MAC is always enforced. Ensure you are on a patched
+    .NET version and use viewStateEncryptionMode="Always".
+
+    '
+  strings:
+    s1:
+      pattern: enableViewStateMac\s*=\s*["']false["']
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-auth-002
+  name: Event Validation Disabled
+  severity: MEDIUM
+  confidence: HIGH
+  category: auth
+  language: aspx
+  description: 'enableEventValidation="false" disables ASP.NET''s check that postback
+    data originates from a control rendered by the server. This can allow attackers
+    to submit unexpected values to event handlers. [CWE-345]
+
+    '
+  remediation: 'Do not disable event validation. If a third-party control requires
+    it, check whether a newer version of the control supports event validation.
+
+    '
+  strings:
+    s1:
+      pattern: enableEventValidation\s*=\s*["']false["']
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-auth-003
+  name: Forms Authentication Ticket Created with Weak / No Expiry
+  severity: MEDIUM
+  confidence: MEDIUM
+  category: auth
+  language: aspx
+  description: 'A FormsAuthenticationTicket is created with isPersistent=true or a
+    very long timeout, which extends session lifetime on stolen cookies. [CWE-613
+    | OWASP A07:2021]
+
+    '
+  remediation: 'Set isPersistent=false for session-scoped authentication. Use short
+    timeout values (e.g. 20-30 minutes) and sliding expiration. Pair with Secure and
+    HttpOnly cookie flags.
+
+    '
+  strings:
+    s1:
+      pattern: new\s+FormsAuthenticationTicket\s*\(
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: isPersistent\s*:\s*true|,\s*true\s*,
+      flags:
+      - IGNORECASE
+  condition: s1 and s2
+- id: aspx-auth-004
+  name: Authorization Check Missing — AllowAnonymous on Sensitive Endpoint
+  severity: MEDIUM
+  confidence: LOW
+  category: auth
+  language: aspx
+  description: '[AllowAnonymous] attribute is applied to a controller action or an
+    entire controller. If this is inadvertently applied to a method that should require
+    authentication (e.g., admin functions, API endpoints with sensitive data), it
+    bypasses the global [Authorize] filter. [OWASP A01:2021 | CWE-284]
+
+    '
+  remediation: 'Audit every use of [AllowAnonymous]. Apply [Authorize] as a global
+    filter and only selectively exempt truly public endpoints. Use role-based authorization:
+    [Authorize(Roles = "Admin")].
+
+    '
+  strings:
+    s1:
+      pattern: \[AllowAnonymous\]
+      flags: []
+  condition: s1
+- id: aspx-auth-005
+  name: ValidateInput Disabled — ASP.NET MVC Input Validation Bypassed
+  severity: HIGH
+  confidence: HIGH
+  category: auth
+  language: aspx
+  description: '[ValidateInput(false)] disables ASP.NET MVC''s request validation
+    for an action or controller. This removes a defense-in-depth layer against XSS
+    and HTML injection via query strings and form fields. [CWE-693 | OWASP A05:2021]
+
+    '
+  remediation: 'Remove [ValidateInput(false)]. If rich-text HTML input is required,
+    sanitize it server-side with AntiXSS or HtmlSanitizer after receipt.
+
+    '
+  strings:
+    s1:
+      pattern: \[ValidateInput\s*\(\s*false\s*\)\]
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: aspx-auth-006
+  name: Hardcoded Credential or Connection String in Code
+  severity: HIGH
+  confidence: HIGH
+  category: auth
+  language: aspx
+  description: 'A hardcoded password, API key, or database connection string is embedded
+    directly in source code. If the repository is exposed, attackers gain direct access
+    to credentials. [CWE-798 | OWASP A02:2021]
+
+    '
+  remediation: 'Store secrets in environment variables, Azure Key Vault, or encrypted
+    config sections (aspnet:configEncryptionKey). Never commit credentials to source
+    control.
+
+    '
+  strings:
+    s1:
+      pattern: (?:password|passwd|pwd|secret|apikey|api_key|connectionstring)\s*=\s*["\'](?!<%[$=#])(?!(?:true|false|null|none|empty|required|invalid|error|enter|please|\s))[^"\']{8,}["\']
+      flags:
+      - IGNORECASE
+  condition: s1

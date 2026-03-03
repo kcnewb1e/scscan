@@ -1,177 +1,170 @@
 rules:
-  - id: gen-hdr-001
-    name: Missing Content-Security-Policy Header
-    severity: MEDIUM
-    confidence: LOW
-    category: misconfiguration
-    language: generic
-    description: >
-      No Content-Security-Policy (CSP) header is set on HTTP responses. Without
-      CSP, browsers allow inline scripts and resources from any origin, making
-      XSS attacks significantly easier to exploit.
-      [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-01]
-    remediation: >
-      Set a strict CSP header in your web framework or reverse proxy:
-        Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'
-      Use a nonce for any required inline scripts:
-        script-src 'nonce-{random}'
-      Test with https://csp-evaluator.withgoogle.com/
-    strings:
-      s1:
-        pattern: |-
-          (Content-Security-Policy|add_header\s+CSP|set_header.*CSP)
-        flags: [IGNORECASE]
-    condition: "not s1"
+- id: gen-hdr-001
+  name: Missing Content-Security-Policy Header
+  severity: LOW
+  confidence: LOW
+  category: misconfiguration
+  language: generic
+  description: 'No Content-Security-Policy (CSP) header is set on HTTP responses.
+    Without CSP, browsers allow inline scripts and resources from any origin, making
+    XSS attacks significantly easier to exploit. [OWASP A05:2021 – Security Misconfiguration
+    | WSTG-CLNT-01]
 
-  - id: gen-hdr-002
-    name: Missing HTTP Strict Transport Security (HSTS) Header
-    severity: MEDIUM
-    confidence: MEDIUM
-    category: misconfiguration
-    language: generic
-    description: >
-      HTTP Strict Transport Security (HSTS) is not configured. Without HSTS,
-      browsers may accept HTTP downgrade attacks (SSL stripping), allowing
-      man-in-the-middle interception of credentials.
-      [OWASP A05:2021 – Security Misconfiguration | WSTG-CRYP-07]
-    remediation: >
-      Add the HSTS header with a long max-age:
-        Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
-      Configure in your web server or framework middleware. Do NOT set HSTS
-      over plain HTTP connections.
-    strings:
-      s1:
-        pattern: |-
-          (Strict-Transport-Security|HSTS|hsts_max_age|forceSSL)
-        flags: [IGNORECASE]
-    condition: "not s1"
+    '
+  remediation: "Set a strict CSP header in your web framework or reverse proxy:\n\
+    \  Content-Security-Policy: default-src 'self'; script-src 'self'; object-src\
+    \ 'none'\nUse a nonce for any required inline scripts:\n  script-src 'nonce-{random}'\n\
+    Test with https://csp-evaluator.withgoogle.com/\n"
+  strings:
+    s1:
+      pattern: (Content-Security-Policy|add_header\s+CSP|set_header.*CSP)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Response\.AddHeader\s*\(|res\.setHeader\s*\(|response\.headers\[|add_header\s+\w)
+      flags:
+      - IGNORECASE
+  condition: s2 and not s1
+- id: gen-hdr-002
+  name: Missing HTTP Strict Transport Security (HSTS) Header
+  severity: LOW
+  confidence: LOW
+  category: misconfiguration
+  language: generic
+  description: 'HTTP Strict Transport Security (HSTS) is not configured. Without HSTS,
+    browsers may accept HTTP downgrade attacks (SSL stripping), allowing man-in-the-middle
+    interception of credentials. [OWASP A05:2021 – Security Misconfiguration | WSTG-CRYP-07]
 
-  - id: gen-hdr-003
-    name: "CORS Wildcard Origin (Access-Control-Allow-Origin: *)"
-    severity: HIGH
-    confidence: HIGH
-    category: misconfiguration
-    language: generic
-    description: >
-      The Access-Control-Allow-Origin header is set to * (wildcard), allowing
-      any website to make cross-origin requests to this API. Combined with
-      Access-Control-Allow-Credentials: true, this enables CSRF-style attacks
-      where malicious sites read authenticated responses.
-      [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-07]
-    remediation: >
-      Restrict CORS to specific trusted origins:
-        Access-Control-Allow-Origin: https://app.example.com
-      Never combine wildcard with credentials:
-        # INVALID (browsers reject it):
-        Access-Control-Allow-Origin: *
-        Access-Control-Allow-Credentials: true
-      Maintain an explicit allowlist of permitted origins.
-    strings:
-      s1:
-        pattern: |-
-          Access-Control-Allow-Origin\s*[:=]\s*['"]\*['"]
-        flags: [IGNORECASE]
-      s2:
-        pattern: |-
-          (cors\(\{\s*origin\s*:\s*['"][*]['"]|allow_origins=\["?\*"?\]|CORS_ORIGIN_ALLOW_ALL\s*=\s*True)
-        flags: [IGNORECASE]
-    condition: "s1 or s2"
+    '
+  remediation: "Add the HSTS header with a long max-age:\n  Strict-Transport-Security:\
+    \ max-age=31536000; includeSubDomains; preload\nConfigure in your web server or\
+    \ framework middleware. Do NOT set HSTS over plain HTTP connections.\n"
+  strings:
+    s1:
+      pattern: (Strict-Transport-Security|HSTS|hsts_max_age|forceSSL)
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Response\.AddHeader\s*\(|res\.setHeader\s*\(|response\.headers\[|add_header\s+\w)
+      flags:
+      - IGNORECASE
+  condition: s2 and not s1
+- id: gen-hdr-003
+  name: 'CORS Wildcard Origin (Access-Control-Allow-Origin: *)'
+  severity: HIGH
+  confidence: HIGH
+  category: misconfiguration
+  language: generic
+  description: 'The Access-Control-Allow-Origin header is set to * (wildcard), allowing
+    any website to make cross-origin requests to this API. Combined with Access-Control-Allow-Credentials:
+    true, this enables CSRF-style attacks where malicious sites read authenticated
+    responses. [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-07]
 
-  - id: gen-hdr-004
-    name: Missing X-Frame-Options or frame-ancestors CSP
-    severity: MEDIUM
-    confidence: MEDIUM
-    category: misconfiguration
-    language: generic
-    description: >
-      X-Frame-Options is not set (or set to ALLOWALL), and no frame-ancestors
-      CSP directive is present. The application can be embedded in an iframe by
-      any origin, enabling clickjacking attacks.
-      [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-09]
-    remediation: >
-      Set X-Frame-Options to deny embedding:
-        X-Frame-Options: DENY
-        X-Frame-Options: SAMEORIGIN
-      Or use the modern CSP equivalent:
-        Content-Security-Policy: frame-ancestors 'none'
-        Content-Security-Policy: frame-ancestors 'self'
-    strings:
-      s1:
-        pattern: |-
-          (X-Frame-Options\s*[:=]\s*['"]?ALLOWALL|X-Frame-Options\s*[:=]\s*['"]?ALLOW-FROM \*)
-        flags: [IGNORECASE]
-    condition: "s1"
+    '
+  remediation: "Restrict CORS to specific trusted origins:\n  Access-Control-Allow-Origin:\
+    \ https://app.example.com\nNever combine wildcard with credentials:\n  # INVALID\
+    \ (browsers reject it):\n  Access-Control-Allow-Origin: *\n  Access-Control-Allow-Credentials:\
+    \ true\nMaintain an explicit allowlist of permitted origins.\n"
+  strings:
+    s1:
+      pattern: Access-Control-Allow-Origin\s*[:=]\s*['"]\*['"]
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (cors\(\{\s*origin\s*:\s*['"][*]['"]|allow_origins=\["?\*"?\]|CORS_ORIGIN_ALLOW_ALL\s*=\s*True)
+      flags:
+      - IGNORECASE
+  condition: s1 or s2
+- id: gen-hdr-004
+  name: Missing X-Frame-Options or frame-ancestors CSP
+  severity: MEDIUM
+  confidence: MEDIUM
+  category: misconfiguration
+  language: generic
+  description: 'X-Frame-Options is not set (or set to ALLOWALL), and no frame-ancestors
+    CSP directive is present. The application can be embedded in an iframe by any
+    origin, enabling clickjacking attacks. [OWASP A05:2021 – Security Misconfiguration
+    | WSTG-CLNT-09]
 
-  - id: gen-hdr-005
-    name: Missing X-Content-Type-Options Header
-    severity: LOW
-    confidence: LOW
-    category: misconfiguration
-    language: generic
-    description: >
-      X-Content-Type-Options: nosniff is not set. Without this header, browsers
-      may MIME-sniff responses and execute scripts disguised as non-script content
-      types (e.g., an image file containing JavaScript).
-      [OWASP A05:2021 – Security Misconfiguration | WSTG-CLNT-01]
-    remediation: >
-      Add the header to all responses:
-        X-Content-Type-Options: nosniff
-      This prevents browsers from overriding the declared Content-Type.
-    strings:
-      s1:
-        pattern: |-
-          X-Content-Type-Options\s*[:=]\s*['"]?nosniff
-        flags: [IGNORECASE]
-    condition: "not s1"
+    '
+  remediation: "Set X-Frame-Options to deny embedding:\n  X-Frame-Options: DENY\n\
+    \  X-Frame-Options: SAMEORIGIN\nOr use the modern CSP equivalent:\n  Content-Security-Policy:\
+    \ frame-ancestors 'none'\n  Content-Security-Policy: frame-ancestors 'self'\n"
+  strings:
+    s1:
+      pattern: (X-Frame-Options\s*[:=]\s*['"]?ALLOWALL|X-Frame-Options\s*[:=]\s*['"]?ALLOW-FROM
+        \*)
+      flags:
+      - IGNORECASE
+  condition: s1
+- id: gen-hdr-005
+  name: Missing X-Content-Type-Options Header
+  severity: LOW
+  confidence: LOW
+  category: misconfiguration
+  language: generic
+  description: 'X-Content-Type-Options: nosniff is not set. Without this header, browsers
+    may MIME-sniff responses and execute scripts disguised as non-script content types
+    (e.g., an image file containing JavaScript). [OWASP A05:2021 – Security Misconfiguration
+    | WSTG-CLNT-01]
 
-  - id: gen-hdr-006
-    name: Insecure Cookie — Missing Secure or HttpOnly Flag
-    severity: HIGH
-    confidence: HIGH
-    category: session
-    language: generic
-    description: >
-      A cookie is set without the Secure flag (transmitted over HTTP) or the
-      HttpOnly flag (readable by JavaScript). Session cookies without these flags
-      are vulnerable to interception or theft via XSS.
-      [OWASP A02:2021 / A07:2021 | WSTG-SESS-02]
-    remediation: >
-      Always set both flags on session cookies:
-        Set-Cookie: session=<value>; Secure; HttpOnly; SameSite=Strict
-      Framework helpers:
-        - Django: SESSION_COOKIE_SECURE = True, SESSION_COOKIE_HTTPONLY = True
-        - Express: cookie({ secure: true, httpOnly: true, sameSite: 'strict' })
-        - Rails: config.session_store :cookie_store, secure: true, httponly: true
-    strings:
-      s1:
-        pattern: |-
-          Set-Cookie:.*(?!.*HttpOnly)(?!.*Secure)
-        flags: [IGNORECASE]
-      s2:
-        pattern: |-
-          (httponly\s*=\s*false|secure\s*=\s*false|HttpOnly\s*:\s*False|Secure\s*:\s*False)
-        flags: [IGNORECASE]
-    condition: "s1 or s2"
+    '
+  remediation: "Add the header to all responses:\n  X-Content-Type-Options: nosniff\n\
+    This prevents browsers from overriding the declared Content-Type.\n"
+  strings:
+    s1:
+      pattern: X-Content-Type-Options\s*[:=]\s*['"]?nosniff
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (Response\.AddHeader\s*\(|res\.setHeader\s*\(|response\.headers\[|add_header\s+\w)
+      flags:
+      - IGNORECASE
+  condition: s2 and not s1
+- id: gen-hdr-006
+  name: Insecure Cookie — Missing Secure or HttpOnly Flag
+  severity: HIGH
+  confidence: HIGH
+  category: session
+  language: generic
+  description: 'A cookie is set without the Secure flag (transmitted over HTTP) or
+    the HttpOnly flag (readable by JavaScript). Session cookies without these flags
+    are vulnerable to interception or theft via XSS. [OWASP A02:2021 / A07:2021 |
+    WSTG-SESS-02]
 
-  - id: gen-hdr-007
-    name: Referrer-Policy Not Restricting Sensitive URL Leakage
-    severity: LOW
-    confidence: LOW
-    category: misconfiguration
-    language: generic
-    description: >
-      Referrer-Policy is not set or allows full URL referrers. If authenticated
-      pages contain tokens or IDs in URLs, these leak to third-party sites via
-      the Referer header on outbound links or resource loads.
-      [OWASP A05:2021 | WSTG-SESS-10]
-    remediation: >
-      Set a strict Referrer-Policy:
-        Referrer-Policy: no-referrer
-        Referrer-Policy: strict-origin-when-cross-origin
-      Add it globally in your web server or application middleware.
-    strings:
-      s1:
-        pattern: |-
-          (Referrer-Policy\s*[:=]\s*['"]?unsafe-url|Referrer-Policy\s*[:=]\s*['"]?no-referrer-when-downgrade)
-        flags: [IGNORECASE]
-    condition: "s1"
+    '
+  remediation: "Always set both flags on session cookies:\n  Set-Cookie: session=<value>;\
+    \ Secure; HttpOnly; SameSite=Strict\nFramework helpers:\n  - Django: SESSION_COOKIE_SECURE\
+    \ = True, SESSION_COOKIE_HTTPONLY = True\n  - Express: cookie({ secure: true,\
+    \ httpOnly: true, sameSite: 'strict' })\n  - Rails: config.session_store :cookie_store,\
+    \ secure: true, httponly: true\n"
+  strings:
+    s1:
+      pattern: Set-Cookie:\s*\S+=[^;\r\n]+(?!.*(?:HttpOnly|Secure))
+      flags:
+      - IGNORECASE
+    s2:
+      pattern: (httponly\s*=\s*false|secure\s*=\s*false|HttpOnly\s*:\s*False|Secure\s*:\s*False)
+      flags:
+      - IGNORECASE
+  condition: s1 or s2
+- id: gen-hdr-007
+  name: Referrer-Policy Not Restricting Sensitive URL Leakage
+  severity: LOW
+  confidence: LOW
+  category: misconfiguration
+  language: generic
+  description: 'Referrer-Policy is not set or allows full URL referrers. If authenticated
+    pages contain tokens or IDs in URLs, these leak to third-party sites via the Referer
+    header on outbound links or resource loads. [OWASP A05:2021 | WSTG-SESS-10]
+
+    '
+  remediation: "Set a strict Referrer-Policy:\n  Referrer-Policy: no-referrer\n  Referrer-Policy:\
+    \ strict-origin-when-cross-origin\nAdd it globally in your web server or application\
+    \ middleware.\n"
+  strings:
+    s1:
+      pattern: (Referrer-Policy\s*[:=]\s*['"]?unsafe-url|Referrer-Policy\s*[:=]\s*['"]?no-referrer-when-downgrade)
+      flags:
+      - IGNORECASE
+  condition: s1

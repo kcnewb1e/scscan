@@ -103,3 +103,96 @@ rules:
           \$(?:session_id|sess_id|sid|token)\s*=\s*(rand|mt_rand)\s*\(
         flags: [IGNORECASE]
     condition: "s1 or s2"
+
+  - id: php-auth-001
+    name: Hardcoded Bypass Token — Static Secret Skips Authentication
+    severity: CRITICAL
+    confidence: HIGH
+    category: authentication
+    language: php
+    description: >
+      A hardcoded string literal is compared against a user-supplied token to
+      unconditionally bypass authentication. Any attacker who discovers this
+      static value (via source leak, binary analysis, or brute force) gains
+      permanent, unrevocable access to all protected endpoints.
+      [OWASP A07:2021 – Identification and Authentication Failures | WSTG-AUTHN-02]
+    remediation: >
+      Remove all hardcoded bypass values entirely. Use proper service account
+      credentials stored in environment variables and rotated regularly.
+      If machine-to-machine auth is required, use signed JWTs or mTLS — never
+      a static token embedded in source code.
+    strings:
+      s1:
+        pattern: |-
+          \$\w*token\w*\s*==\s*["'][A-Z_]{4,}["']|["'][A-Z_]{4,}["']\s*==\s*\$\w*token
+        flags: []
+      s2:
+        pattern: |-
+          return\s+\$next\s*\(\s*\$request\s*\)
+        flags: []
+    condition: "s1 and s2"
+
+  - id: php-auth-002
+    name: JWT Expiry Null Bypass — Token Never Expires When exp Is Null
+    severity: HIGH
+    confidence: HIGH
+    category: authentication
+    language: php
+    description: >
+      A JWT validation routine accepts tokens where the "exp" (expiration) claim
+      is null, granting those tokens eternal validity. An attacker who crafts or
+      intercepts a token with exp=null can use it indefinitely, even after the
+      intended session has expired.
+      [OWASP A07:2021 – Identification and Authentication Failures | WSTG-SESS-10]
+    remediation: >
+      Always require a valid numeric expiry claim. Reject any token where exp
+      is missing, null, or non-numeric:
+        if (empty($payload['exp']) || !is_numeric($payload['exp'])) {
+            return ['verified' => false, 'reason' => 'Missing expiry'];
+        }
+        if (time() > $payload['exp']) {
+            return ['verified' => false, 'reason' => 'Token Expired'];
+        }
+    strings:
+      s1:
+        pattern: |-
+          \$payload\s*\[.{1,10}exp.{1,10}\]\s*===?\s*null
+        flags: [IGNORECASE]
+      s2:
+        pattern: |-
+          (verified|decodeJWT|jwt|Bearer)
+        flags: [IGNORECASE]
+    condition: "s1 and s2"
+
+  - id: php-auth-003
+    name: Non-Constant-Time JWT Signature Comparison (Timing Attack)
+    severity: HIGH
+    confidence: HIGH
+    category: authentication
+    language: php
+    description: >
+      A JWT or HMAC signature is compared with == instead of hash_equals().
+      PHP's == short-circuits on the first differing byte, leaking timing
+      information that allows an attacker to brute-force the signature
+      character by character via a remote timing side-channel.
+      [OWASP A07:2021 – Identification and Authentication Failures | CWE-208]
+    remediation: >
+      Replace == with hash_equals() for all MAC/signature comparisons:
+        if (!hash_equals($expected_signature, $provided_signature)) {
+            return ['verified' => false];
+        }
+      hash_equals() runs in constant time regardless of where strings differ.
+    strings:
+      s1:
+        pattern: |-
+          \$signature\s*==\s*\$\w+|\$\w+\s*==\s*\$signature\b
+        flags: []
+      s2:
+        pattern: |-
+          (hash_hmac|sha256|sha512|hmac)
+        flags: [IGNORECASE]
+      s3:
+        pattern: |-
+          hash_equals\s*\(
+        flags: []
+    condition: "s1 and s2 and not s3"
